@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Write a treadle bundle and see what it means: treadle-js, running in the browser.">
+<title>Treadle Playground</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+  :root {
+    padding-block: env(safe-area-inset-top, 0px) env(safe-area-inset-bottom, 0px); box-sizing: border-box;
+    --bg: #f3f4f7; --panel: #ffffff; --fg: #1a1d29; --muted: #5d6377; --line: #d9dce5;
+    --accent: #2e3d8f; --accent-soft: #e6e9f7; --error: #b3243b; --error-soft: #fbe9ec; --ok: #2b7a57;
+    --syn-def: #3443a6; --syn-ann: #7a6512; --syn-axis: #0d7474; --syn-oracle: #a05a00;
+    --syn-str: #2e7a31; --syn-num: #8b3da6; --syn-comment: #7a8095; --syn-kw: #b3243b;
+    --ui: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --code: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) { :root {
+    --bg: #0f121a; --panel: #151924; --fg: #e5e7ee; --muted: #99a0b3; --line: #2a3040;
+    --accent: #a3b2ff; --accent-soft: #1f2640; --error: #ff7b8b; --error-soft: #3a1820; --ok: #6fd1a0;
+    --syn-def: #9fb3ff; --syn-ann: #d9c56b; --syn-axis: #5fcfca; --syn-oracle: #f1b45b;
+    --syn-str: #9cd48b; --syn-num: #d6a3ef; --syn-comment: #7c8398; --syn-kw: #ff8b99;
+    color-scheme: dark;
+  } }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--ui); font-size: 15px; }
+  [hidden] { display: none !important; }
+  .app {
+    display: grid; grid-template-rows: auto 1fr; gap: 14px; height: 100%; box-sizing: border-box;
+    padding-block: 16px; padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+  h1 { margin: 0; font-size: 1.25rem; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+  h1 span { color: var(--muted); font-weight: 400; }
+  .version { font-family: var(--code); font-size: 0.72rem; color: var(--muted); }
+  .spacer { flex: 1; }
+  label.pick { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--muted); }
+  select, button {
+    font: inherit; font-size: 0.85rem; color: var(--fg); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px;
+  }
+  button { cursor: pointer; }
+  a.docs { font-size: 0.85rem; color: var(--accent); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; text-decoration: none; }
+  a.docs:hover { border-color: var(--accent); }
+  button:disabled { cursor: default; opacity: 0.4; }
+  select:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  .work { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px; min-height: 0; }
+  @media (max-width: 820px) { .work { grid-template-columns: minmax(0, 1fr); } .app { height: auto; min-height: 100%; } }
+
+  .bundle { display: flex; flex-direction: column; gap: 10px; min-height: 0; min-width: 0; }
+  .bundle-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; font-size: 0.8rem; color: var(--muted); }
+  .bundle-head strong { color: var(--fg); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; font-size: 0.72rem; }
+  .bundle-head button { margin-left: auto; }
+  .files { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; padding-bottom: 4px; }
+  @media (max-width: 820px) { .files { overflow: visible; } }
+
+  .file { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+  .file.faulted { border-color: color-mix(in srgb, var(--error) 45%, var(--line)); }
+  .file-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--line); min-width: 0; }
+  .order {
+    font-family: var(--code); font-size: 0.7rem; font-weight: 600; color: var(--accent); background: var(--accent-soft);
+    border-radius: 4px; min-width: 1.6em; padding: 1px 4px; text-align: center; font-variant-numeric: tabular-nums; flex: none;
+  }
+  .file:not(.loads) .order { color: var(--muted); background: transparent; }
+  .path {
+    flex: 1 1 8em; min-width: 0; font-family: var(--code); font-size: 0.82rem; font-weight: 600; color: var(--fg);
+    background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 3px 6px;
+  }
+  .path:hover { border-color: var(--line); }
+  .path:focus { border-color: var(--accent); outline: none; background: var(--bg); }
+  .note { font-size: 0.76rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+  .note.bad { color: var(--error); }
+  .note code { font-family: var(--code); font-size: 0.72rem; color: var(--syn-axis); }
+  .count { font-family: var(--code); font-size: 0.7rem; font-weight: 600; color: var(--error); background: var(--error-soft); border-radius: 4px; padding: 1px 6px; flex: none; }
+  .remove { border: 0; background: transparent; color: var(--muted); font-size: 1.05rem; line-height: 1; padding: 3px 7px; flex: none; }
+  .remove:hover:not(:disabled) { color: var(--error); background: var(--error-soft); }
+
+  .editor { position: relative; }
+  .editor pre, .editor textarea {
+    margin: 0; box-sizing: border-box; width: 100%; padding: 12px 16px;
+    font-family: var(--code); font-size: 13.5px; line-height: 1.6; tab-size: 2;
+    white-space: pre-wrap; overflow-wrap: anywhere; border: 0;
+  }
+  .editor pre { min-height: calc(1.6em * 3 + 24px); pointer-events: none; color: var(--fg); }
+  .editor textarea {
+    position: absolute; inset: 0; height: 100%; overflow: hidden; resize: none;
+    background: transparent; color: transparent; caret-color: var(--fg); outline: none;
+  }
+  .editor textarea::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); color: transparent; }
+  .file:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+  .t-comment { color: var(--syn-comment); font-style: italic; }
+  .t-doc { color: var(--syn-comment); }
+  .t-str { color: var(--syn-str); }
+  .t-num { color: var(--syn-num); }
+  .t-def { color: var(--syn-def); font-weight: 600; }
+  .t-ann { color: var(--syn-ann); }
+  .t-axis { color: var(--syn-axis); }
+  .t-oracle { color: var(--syn-oracle); }
+  .t-kw { color: var(--syn-kw); }
+  .t-key { color: var(--fg); font-weight: 600; }
+  .t-op { color: var(--accent); }
+  .t-error { text-decoration: underline wavy var(--error); text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
+
+  .pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .status { display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--line); font-size: 0.82rem; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; }
+  .status.bad .dot { background: var(--error); }
+  .status .numbers { color: var(--muted); font-variant-numeric: tabular-nums; margin-left: auto; font-family: var(--code); font-size: 0.74rem; }
+  .output { flex: 1; min-height: 0; overflow: auto; }
+  .errors { list-style: none; margin: 0; padding: 0; border-bottom: 1px solid var(--line); }
+  .errors:empty { display: none; }
+  .errors li { border-top: 1px solid var(--line); }
+  .errors li:first-child { border-top: 0; }
+  .errors button {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; width: 100%; text-align: left;
+    border: 0; border-radius: 0; padding: 10px 14px; background: var(--error-soft);
+  }
+  .errors .code { font-family: var(--code); font-size: 0.72rem; color: var(--error); font-weight: 600; white-space: nowrap; }
+  .errors .where { font-family: var(--code); font-size: 0.72rem; color: var(--muted); text-align: right; overflow-wrap: anywhere; }
+  .errors .message { grid-column: 1 / -1; font-size: 0.86rem; line-height: 1.45; overflow-wrap: anywhere; }
+  .errors .related { grid-column: 1 / -1; font-size: 0.78rem; color: var(--muted); overflow-wrap: anywhere; }
+  .value { margin: 0; padding: 14px 16px; font-family: var(--code); font-size: 13px; line-height: 1.6; white-space: pre; overflow-x: auto; }
+  .value .j-key { color: var(--syn-def); }
+  .value .j-str { color: var(--syn-str); }
+  .value .j-num { color: var(--syn-num); }
+  .value .j-lit { color: var(--syn-kw); }
+  .value-label { padding: 10px 16px 0; font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .value-note { padding: 4px 16px 0; font-size: 0.8rem; color: var(--muted); }
+  @media (prefers-reduced-motion: no-preference) { .errors button { transition: background 120ms; } }
+  .errors button:hover { background: color-mix(in srgb, var(--error-soft) 70%, var(--error) 8%); }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Treadle Playground <span>— write a bundle, see what it means</span></h1>
+    <span class="version" id="version"></span>
+    <span class="spacer"></span>
+    <label class="pick" for="example">Example
+      <select id="example"></select>
+    </label>
+    <button id="reset" type="button">Reset</button>
+    <a class="docs" href="https://github.com/joshualibrarian/treadle#readme" target="_blank" rel="noopener">Docs</a>
+  </header>
+  <div class="work">
+    <section class="bundle" aria-label="Files">
+      <div class="bundle-head">
+        <strong>Files</strong>
+        <span>They load in name order, and a directory selects a facet's key.</span>
+        <button id="add" type="button">Add file</button>
+      </div>
+      <div class="files" id="files"></div>
+    </section>
+    <section class="pane" aria-label="Result">
+      <div class="status" id="status"><span class="dot"></span><span id="summary">Loading…</span><span class="numbers" id="numbers"></span></div>
+      <div class="output">
+        <ul class="errors" id="errors"></ul>
+        <div class="value-label">Value</div>
+        <div class="value-note" id="value-note" hidden></div>
+        <pre class="value" id="value"></pre>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>/*PLAYGROUND_SCRIPT*/</script>
+</body>
+</html>
