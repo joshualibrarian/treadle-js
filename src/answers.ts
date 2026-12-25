@@ -492,7 +492,7 @@ export class Taken {
           fields ??= new Map(value.fields);
           fields.set(key, { ...binding, state: "done", value: held });
         }
-        return fields ? { ...value, fields } : value;
+        return fields ? madeByTreadle({ ...value, fields }) : value;
       }
       if (value.kind !== "list" || roleOf(value) !== "vocabulary") return value;
       let changed = false;
@@ -502,7 +502,7 @@ export class Taken {
         changed ||= held !== read;
         return held === read ? item : held!;
       });
-      return changed ? { ...value, items } : value;
+      return changed ? madeByTreadle({ ...value, items }) : value;
     };
     const takenArm = (disjunction: ValueOf<"disjunction">, path: Path, said: Saying | undefined): Value => {
       if (holdsBottom(disjunction)) return disjunction;
@@ -549,7 +549,7 @@ export class Taken {
 function answering(disjunction: ValueOf<"disjunction">, lacking: ReadonlyMap<number, Path>): Value {
   if (!lacking.size || lacking.size === disjunction.arms.length) return disjunction;
   const kept = disjunction.arms.filter((_, index) => !lacking.has(index));
-  return kept.length === 1 ? kept[0]!.value : disjunctionOf(kept, disjunction.ambiguity);
+  return kept.length === 1 ? kept[0]!.value : madeByTreadle(disjunctionOf(kept, disjunction.ambiguity));
 }
 
 /** What each disjunction reads as once its arms are read whole, worked out once (SPEC §11). */
@@ -623,15 +623,18 @@ export function heldByClaim(value: Value): Value {
   return inRole(taken, "claim");
 }
 
-/** What a claim holds as data, on which its arms agree or not: what it writes, its definitions among it, and what its shapes give it, apart from the shapes it met; anything else as it is (SPEC §3.4). */
-export function asData(value: Value): Value {
-  if (value.kind === "list" && roleOf(value) === "claim") return { kind: "list", items: itemsOf(value).map(asData) };
+/** What a claim holds as data, on which its arms agree or not: what it writes, its definitions among it, and what its shapes give it, apart from the shapes it met, each formula as `read` gives it; anything else as it is (SPEC §3.4, §10.4). */
+export function asData(value: Value, read?: (formula: ValueOf<"formula">) => Value): Value {
+  if (value.kind === "formula" && read) return asData(read(value), read);
+  if (value.kind === "list" && roleOf(value) === "claim") {
+    return { kind: "list", items: itemsOf(value).map((item) => asData(item, read)) };
+  }
   if (!isClaim(value)) return value;
   const fields = new Map<string, Binding>();
   for (const [key, binding] of value.fields) {
     const held = binding.value;
     if (held === undefined) continue;
-    if (binding.slot !== true) fields.set(key, heldField(binding, asData(held)));
+    if (binding.slot !== true) fields.set(key, heldField(binding, asData(held, read)));
     else if (failed(held) || (isGiven(held) && !suppliesItself(held)))
       fields.set(key, heldField(binding, heldByClaim(held)));
   }
@@ -656,6 +659,7 @@ export function isDatum(value: Value, known: Map<Value, boolean> = new Map()): b
     case "number":
     case "quantity":
     case "instant":
+    case "tagged":
     case "string":
     case "boolean":
     case "null":

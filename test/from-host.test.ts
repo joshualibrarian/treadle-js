@@ -15,6 +15,7 @@ import {
   type Value,
   verify,
 } from "../src/index.ts";
+import { isMadeByTreadle } from "../src/value.ts";
 import {
   assertClean,
   codes,
@@ -92,6 +93,18 @@ test("a host may hand over treadle values, held to the same rules as any answer"
     ["$s.t: the host's answer NaN is not finite, and treadle has no infinity or NaN"],
     "a quantity is finite",
   );
+});
+
+test("every value a load gives is read as itself where the host hands it back, a field only its shapes give a claim included", () => {
+  const evaluation = loadedClean(
+    "#herb: { leaf: #string }\n#spice: { grind?: #string }\n#dish: { topping?: { garnish?: (#herb | #spice) } }\n" +
+      '#soup: #dish & { topping: { garnish: { grind: "fine" } } }\nbowl: #soup & {}',
+  );
+  for (const path of ["bowl", "bowl.topping", "bowl.topping.garnish"]) {
+    const given = field(evaluation, path);
+    assert.ok(isMadeByTreadle(given), path);
+    assert.equal(fromHost(given), given, path);
+  }
 });
 
 test("a host's plain data with a field called kind is data, never a treadle value", () => {

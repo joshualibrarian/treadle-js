@@ -108,7 +108,7 @@ test("an arm whose meet exhausts a budget refutes nothing, so the exhaustion is 
 
 test("the axes, the contracts and the schema check are asked of the load verified", () => {
   const source =
-    '@schema: { id: "k", version: 1 }\n~tone: ["casual", "formal"]\n$site: { n: #int }\n#squares: [each n in 1..2000: n * n]';
+    '@schema: { id: "k", version: 1 }\n~tone: ["casual", "formal"]\n$site: { n: #int }\n#squares: [each n in 1..2000: { n: n * n }]';
   const loaded = (budgets = {}) => load([{ source }], { standardLibrary: false, budgets });
   const tight = { steps: loaded().budget.stepsTaken + 5 };
   const expected = { id: "k", version: 1 };
@@ -173,4 +173,35 @@ test("a number budget is held by bit count, however many bits it allows", () => 
     const evaluation = assertClean(loadOne("x: 2 ^ 100", { budgets: { numberBits } }));
     assert.deepEqual(toHost(evaluation.root), { x: String(2n ** 100n) }, String(numberBits));
   }
+});
+
+test("the sweeps that judge a load enter only what holds parts, so a field holding a scalar costs what reading, gathering and exporting it cost", () => {
+  // What the load spent, before its verification spends more.
+  const steps = (fields: number, entry: (index: number) => string): number => {
+    const written = Array.from({ length: fields }, (_, index) => entry(index)).join(", ");
+    const loaded = load([{ source: `x: { ${written} }` }], { standardLibrary: false });
+    const spent = loaded.budget.stepsTaken;
+    assertClean(loaded);
+    return spent;
+  };
+  for (const [kind, entry] of [
+    ["a number", (index: number) => `a${index}: ${index}`],
+    ["a string", (index: number) => `a${index}: "s${index}"`],
+    ["a boolean", (index: number) => `a${index}: ${index % 2 === 0}`],
+    ["a function", (index: number) => `a${index}(n): n + ${index}`],
+  ] as const) {
+    const each = (steps(1_000, entry) - steps(0, entry)) / 1_000;
+    assert.ok(each <= 3, `a field holding ${kind} cost ${each} steps`);
+  }
+});
+
+test("an arm's search for a ⊥ its own meet made enters only what holds fields or items, so a scalar a claim met with two arms holds costs only what the arms' meets cost", () => {
+  const written = (fields: number): string =>
+    Array.from({ length: fields }, (_, index) => `, f${index}: ${index}`).join("");
+  const steps = (source: string): number => load([{ source }], { standardLibrary: false }).budget.stepsTaken;
+  const beyondPlain = (fields: number): number =>
+    steps(`x: (*{ k: "a" } | { k: "b" }) & { k: "a"${written(fields)} }`) - steps(`x: { k: "a"${written(fields)} }`);
+  // Each arm gathers the field, and the met claim reads it once more.
+  const each = (beyondPlain(1_000) - beyondPlain(0)) / 1_000;
+  assert.ok(each <= 3, `a field met with two arms cost ${each} steps more than met with none`);
 });

@@ -41,6 +41,7 @@ export interface Comparing {
 export interface MarkedArm {
   value: Value;
   marks?: Marks | undefined;
+  via?: Value | undefined;
 }
 
 /** `arms` as one disjunction holds them: an arm equal to an earlier one merged into it by `merge`, its marks with the earlier's (SPEC §3.4). */

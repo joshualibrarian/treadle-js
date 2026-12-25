@@ -1,7 +1,7 @@
 import type { Budget } from "./budgets.ts";
 import type { Path } from "./fields.ts";
 import type { Span } from "./source.ts";
-import type { Value } from "./value.ts";
+import { isKeyed, type Value } from "./value.ts";
 
 /** Where a walk reaches a value: its path from where the walk began, and where what is said of it is said. */
 export interface Reached {
@@ -17,7 +17,7 @@ export type Reach<At extends Reached> = (child: Value, at: () => At) => Value | 
 export interface Walk<At extends Reached = Reached> {
   /** Reaches each value the walk goes on to below `holder`, putting in its place what `reach` answers. */
   children: (holder: Value, at: At, reach: Reach<At>) => void;
-  /** A step and a level for each value entered, a root's level `depth`; spent, it goes no further (SPEC §11). */
+  /** A level for each value entered, a root's level `depth`, and a step for each that holds parts; spent, it goes no further (SPEC §11). */
   budget?: Budget;
   depth?: number;
   /** What takes a child's place before the walk reaches it. */
@@ -33,7 +33,8 @@ export function walker<At extends Reached>(walk: Walk<At>): (root: Value, at: At
   const seen = new Set<Value>();
   let depth = 0;
   const visit = (current: Value, at: At, level: number): void => {
-    if (walk.budget && (!walk.budget.spendStep() || !walk.budget.allowsDepth(level))) return;
+    const { budget } = walk;
+    if (budget && ((holdsParts(current) && !budget.spendStep()) || !budget.allowsDepth(level))) return;
     seen.add(current);
     walk.enter?.(current, at);
     const outer = depth;
@@ -52,3 +53,11 @@ export function walker<At extends Reached>(walk: Walk<At>): (root: Value, at: At
     if (!seen.has(root)) visit(root, at, level);
   };
 }
+
+/** Whether a walk could go on below `value`: fields, items, arms or parts, or a value deferred. */
+export const holdsParts = (value: Value): boolean =>
+  isKeyed(value) ||
+  value.kind === "list" ||
+  value.kind === "disjunction" ||
+  value.kind === "conjunction" ||
+  value.kind === "deferred";

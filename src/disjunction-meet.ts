@@ -146,7 +146,15 @@ const containerKind = (value: Value): string | undefined =>
   value.kind === "struct" || value.kind === "sequence" || value.kind === "list" ? value.kind : undefined;
 
 /** The kinds of scalar that state a datum, no type or constraint. */
-const SCALAR_DATA: ReadonlySet<Value["kind"]> = new Set(["number", "string", "boolean", "null", "instant", "quantity"]);
+const SCALAR_DATA: ReadonlySet<Value["kind"]> = new Set([
+  "number",
+  "string",
+  "boolean",
+  "null",
+  "instant",
+  "tagged",
+  "quantity",
+]);
 
 /** The kinds of constraint that admit only scalars. */
 const SCALAR_CONSTRAINTS: ReadonlySet<Value["kind"]> = new Set(["range", "pattern", "measure", "keys"]);

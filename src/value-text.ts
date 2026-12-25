@@ -11,7 +11,17 @@ import {
 } from "./fields.ts";
 import { withinHostStack } from "./host-stack.ts";
 import { instantText } from "./instants.ts";
-import { clipped, grouped, keyText, listed, MOST_ARMS, patternText, quoted, stringText } from "./message-text.ts";
+import {
+  clipped,
+  grouped,
+  keyText,
+  listed,
+  MOST_ARMS,
+  patternText,
+  quoted,
+  stringText,
+  taggedText,
+} from "./message-text.ts";
 import { numberValueOf } from "./numbers.ts";
 import {
   isKeyed,
@@ -81,6 +91,7 @@ function inspected(value: Value, walk: PathMemo<Value>, shown: Map<Value, unknow
     case "type":
     case "awaiting":
     case "instant":
+    case "tagged":
     case "measure":
     case "key":
     case "keys":
@@ -110,6 +121,8 @@ export function valueText(value: Value): string {
       return clipped(quantityText(value));
     case "instant":
       return instantText(value.ms);
+    case "tagged":
+      return taggedText(value.tag, value.text);
     case "type":
       return value.name === "top" ? "_" : `#${value.name}`;
     case "range":

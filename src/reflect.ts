@@ -1,4 +1,4 @@
-import { ungrouped } from "./ast.ts";
+import { isPrimitiveType, isScalarType } from "./ast.ts";
 import { DEFAULT_BUDGETS } from "./budgets.ts";
 import { defineOwnField, getOrCreate, PathMemo } from "./collections.ts";
 import type { Evaluation } from "./evaluation.ts";
@@ -18,13 +18,12 @@ import type {
   SchemaType,
   SchemaUnit,
 } from "./schema.ts";
-import { lookupDefinition } from "./scope.ts";
 import type { Span } from "./source.ts";
 import { referencesRead } from "./syntax.ts";
 import { verify } from "./treadle.ts";
 import { unitText } from "./unit-text.ts";
 import { isBaseUnit, measureDimension, type UnitDeclaration, unitSize } from "./units.ts";
-import { BOTTOM, isKeyed, itemsOf, type KeyedValue, type Value, type ValueOf } from "./value.ts";
+import { BOTTOM, definitionReadAs, isKeyed, itemsOf, type KeyedValue, type Value, type ValueOf } from "./value.ts";
 import { pathText } from "./value-text.ts";
 
 /** Each `#definition` the bundle holds, the root's and each one written inside a container, once, by its path, as data (SPEC §12.3); none for a load a budget stopped, or past this host's stack. */
@@ -72,8 +71,10 @@ export function describeContracts(evaluation: Evaluation): ReadonlyMap<string, S
         Object.values(evaluation.declarations.contracts).flatMap((contract) => contract.definitions ?? []),
       );
       for (const definitions of readApart) {
-        for (const [value, path] of definitionNames(pathsOf(definitions)))
-          if (!names.has(value)) names.set(value, path);
+        const apart = definitionNames(pathsOf(definitions));
+        for (const [value, path] of apart.byValue) if (!names.byValue.has(value)) names.byValue.set(value, path);
+        for (const [binding, path] of apart.byBinding)
+          if (!names.byBinding.has(binding)) names.byBinding.set(binding, path);
       }
       const reflector = new Reflector(names, stepsOf(evaluation));
       const described = new Map<string, SchemaType>();
@@ -216,32 +217,22 @@ const heldDefinitions = new WeakMap<Evaluation, ReadonlyMap<string, Binding>>();
 const pathsOf = (definitions: ReadonlyMap<string, Binding>): Map<string, Binding> =>
   new Map([...definitions].map(([name, binding]) => [pathText([definitionStep(name)], { whole: true }), binding]));
 
-/** Each definition's value by its path; an alias's, `#b: #a`, by the path of the definition it names (SPEC §4.1). */
-function definitionNames(definitions: ReadonlyMap<string, Binding> = new Map()): Map<Value, string> {
-  const paths = new Map([...definitions].map(([path, binding]) => [binding, path]));
-  const named = (binding: Binding): string => {
-    const seen = new Set([binding]);
-    let found = binding;
-    for (let target = aliased(found); target && paths.has(target) && !seen.has(target); target = aliased(found)) {
-      seen.add(target);
-      found = target;
-    }
-    return paths.get(found)!;
-  };
-  const names = new Map<Value, string>();
-  for (const binding of definitions.values()) {
-    // A definition that is ⊥ names no other ⊥ (SPEC §12.3).
-    if (binding.value && binding.value.kind !== "bottom" && !names.has(binding.value)) {
-      names.set(binding.value, named(binding));
-    }
-  }
-  return names;
+/** Each definition's path by its value and by the definition; an alias's, `#b: #a`, the path of the definition it names (SPEC §4.1). */
+interface DefinitionNames {
+  readonly byValue: Map<Value, string>;
+  readonly byBinding: Map<Binding, string>;
 }
 
-/** The definition an alias, `#b: #a`, names, found as the alias's text finds it. */
-function aliased({ expr, scope }: Binding): Binding | undefined {
-  const written = ungrouped(expr);
-  return written.kind === "reference" && written.definition ? lookupDefinition(scope, written.name) : undefined;
+function definitionNames(definitions: ReadonlyMap<string, Binding> = new Map()): DefinitionNames {
+  const byValue = new Map<Value, string>();
+  const byBinding = new Map<Binding, string>();
+  for (const [path, binding] of definitions) {
+    // A definition that is ⊥ names no other ⊥ (SPEC §12.3).
+    if (!binding.value || binding.value.kind === "bottom") continue;
+    byBinding.set(binding, path);
+    if (!byValue.has(binding.value)) byValue.set(binding.value, path);
+  }
+  return { byValue, byBinding };
 }
 
 type Composite = ValueOf<"disjunction" | "conjunction" | "list" | "struct" | "sequence">;
@@ -259,21 +250,21 @@ class Reflector {
   private readonly annotationSets = new Map<Value, SchemaAnnotations>();
   private readonly measured: (value: Value) => Measured | undefined;
 
-  /** The definitions each path names, an alias's among them. */
+  /** The definitions each path names. */
   private readonly named = new Map<string, Value[]>();
-  /** The definitions that are disjunctions, by their first arm's value, the longest first. */
-  private readonly unions = new Map<Value, ValueOf<"disjunction">[]>();
+
+  /** Each definition's path, by its value. */
+  private readonly names: ReadonlyMap<Value, string>;
+  /** Each definition's path, by the definition, which a reference's reading of it names (SPEC §4.5). */
+  private readonly paths: ReadonlyMap<Binding, string>;
 
   constructor(
-    private readonly names: ReadonlyMap<Value, string>,
+    { byValue, byBinding }: DefinitionNames,
     private readonly most: number,
   ) {
-    for (const [definition, path] of names) {
-      getOrCreate(this.named, path, () => []).push(definition);
-      if (definition.kind === "disjunction")
-        getOrCreate(this.unions, definition.arms[0]!.value, () => []).push(definition);
-    }
-    for (const unions of this.unions.values()) unions.sort((a, b) => b.arms.length - a.arms.length);
+    this.names = byValue;
+    this.paths = byBinding;
+    for (const [definition, path] of byValue) getOrCreate(this.named, path, () => []).push(definition);
     this.measured = measuredExports(most);
   }
 
@@ -300,7 +291,7 @@ class Reflector {
     if (value.kind === "awaiting") {
       return value.constraint ? this.type(value.constraint, { top }) : this.types.one({ kind: "any" });
     }
-    const named = top ? undefined : this.names.get(value);
+    const named = top ? undefined : this.nameOf(value);
     if (named !== undefined) return this.types.one({ kind: "reference", path: named });
     if (!isComposite(value)) return this.types.one(scalarType(value));
     return this.walk.once(
@@ -309,6 +300,12 @@ class Reflector {
       () => this.types.one({ kind: "unknown", note: "cyclic" }),
       () => this.types.one((top ? undefined : this.referenced(value)) ?? this.composite(value, { top })),
     );
+  }
+
+  /** The path of the definition `value` is: a reference's reading of it, its provenance where another fragment met it, or its own value (SPEC §4.5, §12.3). */
+  private nameOf(value: Value): string | undefined {
+    const read = definitionReadAs(value);
+    return (read && this.paths.get(read)) ?? this.names.get(value);
   }
 
   /** The definition a struct is, where it was written against one alone and admits what it admits, with what it says beside it (SPEC §4.4, §12.3). */
@@ -343,16 +340,17 @@ class Reflector {
     return { kind: "struct", fields, closed: false, keyRules: [], conditionals: [], annotations };
   }
 
-  /** The longest definition that is a disjunction whose arms `value` holds from `index` on, in its order and with its defaults (SPEC §12.3). */
-  private heldAt(value: ValueOf<"disjunction">, index: number): ValueOf<"disjunction"> | undefined {
-    return this.unions.get(value.arms[index]!.value)?.find(
-      (union) =>
-        union !== value &&
-        union.arms.every((arm, offset) => {
-          const held = value.arms[index + offset];
-          return held?.value === arm.value && held.isDefault === arm.isDefault;
-        }),
-    );
+  /** The definition `value` was written with from `index` on, a disjunction whose arms it holds there, in its order and with its defaults, and its path (SPEC §12.3). */
+  private heldAt(value: ValueOf<"disjunction">, index: number): { arms: number; path: string } | undefined {
+    const union = value.arms[index]!.via;
+    const path = union?.kind === "disjunction" ? this.nameOf(union) : undefined;
+    const holds =
+      union?.kind === "disjunction" &&
+      union.arms.every((arm, offset) => {
+        const held = value.arms[index + offset];
+        return held?.via === union && held.value === arm.value && held.isDefault === arm.isDefault;
+      });
+    return path !== undefined && holds ? { arms: union.arms.length, path } : undefined;
   }
 
   /** A disjunction's arms, each run of them that is a definition's arms as that definition (SPEC §12.3). */
@@ -362,12 +360,10 @@ class Reflector {
     let defaultIndex: number | undefined;
     for (let index = 0; index < value.arms.length; ) {
       const held = this.heldAt(value, index);
-      const length = held?.arms.length ?? 1;
+      const length = held?.arms ?? 1;
       if (oneDefault && value.arms.slice(index, index + length).some((arm) => arm.isDefault))
         defaultIndex = arms.length;
-      arms.push(
-        held ? this.types.one({ kind: "reference", path: this.names.get(held)! }) : this.type(value.arms[index]!.value),
-      );
+      arms.push(held ? this.types.one({ kind: "reference", path: held.path }) : this.type(value.arms[index]!.value));
       index += length;
     }
     return { kind: "union", arms, ...(defaultIndex === undefined ? {} : { defaultIndex }) };
@@ -466,7 +462,9 @@ const readDeferred = (value: Value): Value => (value.kind === "deferred" ? readD
 function scalarType(value: Exclude<Value, Composite | ValueOf<"deferred" | "awaiting">>): SchemaType {
   switch (value.kind) {
     case "type":
-      return value.name === "top" ? { kind: "any" } : { kind: "scalar", name: value.name };
+      if (value.name === "top") return { kind: "any" };
+      if (isScalarType(value.name)) return { kind: "scalar", name: value.name };
+      return isPrimitiveType(value.name) ? { kind: "function" } : { kind: "tag", name: value.name };
     case "string":
     case "boolean":
       return { kind: "literal", value: value.value };
@@ -488,6 +486,8 @@ function scalarType(value: Exclude<Value, Composite | ValueOf<"deferred" | "awai
         : { kind: "pattern", source: value.pattern.source };
     case "instant":
       return { kind: "literal", value: value.ms };
+    case "tagged":
+      return { kind: "literal", value: value.text };
     case "range": {
       const { low, high } = value;
       if (rangeKind(value) !== "number") return { kind: "unknown", note: "range" };
@@ -500,7 +500,7 @@ function scalarType(value: Exclude<Value, Composite | ValueOf<"deferred" | "awai
     case "formula":
       return { kind: "formula" };
     case "function":
-      return { kind: "unknown", note: "function" };
+      return { kind: "function" };
     case "bottom":
       return { kind: "unknown", note: "error" };
   }

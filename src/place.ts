@@ -1,4 +1,4 @@
-import { type Entry, isGenerator } from "./ast.ts";
+import { type Entry, type Field, isGenerator } from "./ast.ts";
 import { exactly, getOrCreate } from "./collections.ts";
 import type { Evaluator } from "./evaluator.ts";
 import {
@@ -15,7 +15,7 @@ import {
 } from "./fields.ts";
 import { type Binds, relocated, type Scope } from "./scope.ts";
 import type { Span } from "./source.ts";
-import { meetOperands, type NamesRead, namesRead } from "./syntax.ts";
+import { bindingEntries, meetOperands, type NamesRead, namesRead } from "./syntax.ts";
 import { BOTTOM, isKeyed, itemReadSoFar, type KeyedValue, type Value } from "./value.ts";
 
 /** Where a literal is in the bundle: the container there, every contribution met in, once it is built. */
@@ -242,17 +242,12 @@ export class WrittenContainer {
     const byKind: ByName<FragmentEntries[]> = {};
     this.entriesByName = byKind;
     for (const { entries, fragmentIndex } of this.written) {
-      const named = new Map<string, Entry>();
-      for (const entry of entries) {
-        if (entry.kind !== "field" || entry.annotation) continue;
-        // A name written twice in one literal binds nothing the second time, but where it takes a malformed entry's place (SPEC §2.2, §12.2).
-        const key = `${entry.definition ? "#" : ""}${entry.name}`;
-        const before = named.get(key);
-        if (before && !(before.kind === "field" && before.malformed && !entry.malformed)) continue;
-        named.set(key, entry);
+      const fields = bindingEntries(entries).filter((entry) => entry.kind === "field" && !entry.annotation) as Field[];
+      // An edit replaces what other fragments wrote before it, a malformed entry's names too, and nothing its own literal writes (SPEC §2.2, §9, §12.2).
+      for (const entry of fields)
+        if (entry.edit) byKind[entry.definition ? "definitions" : "fields"]?.delete(entry.name);
+      for (const entry of fields) {
         const which = entry.definition ? "definitions" : "fields";
-        // An edit replaces what was written before it, a malformed entry's names too (SPEC §9, §12.2).
-        if (entry.edit) byKind[which]?.delete(entry.name);
         for (const expression of meetOperands(entry.value)) {
           const inner =
             expression.kind === "struct" || expression.kind === "sequence" || expression.kind === "error"

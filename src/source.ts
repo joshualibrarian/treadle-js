@@ -16,28 +16,21 @@ export interface Span {
 /** A span's `fragmentIndex` in a fragment of another load, whose value was handed over: none of this load's. */
 export const HOST_FRAGMENT_INDEX = -1;
 
-/** Spans no fragment wrote, which a load leaves outside every fragment. */
-const UNWRITTEN = new WeakSet<Span>();
-
 /** The start of a text no fragment wrote: a host's value, or a fragment as a whole. */
 export function sourceStart(): Span {
-  const span = { start: 0, end: 0, line: 1, column: 1 };
-  UNWRITTEN.add(span);
-  return span;
+  return { start: 0, end: 0, line: 1, column: 1 };
 }
 
 /** The span of an error that has no place: a budget exhausted by evaluation, or a bundle's missing `@schema` (SPEC §12.2). */
 export function noPlace(): Span {
-  const span = { start: 0, end: 0, line: 0, column: 0 };
-  UNWRITTEN.add(span);
-  return span;
+  return { start: 0, end: 0, line: 0, column: 0 };
 }
 
 export const isPlaced = (span: Span): boolean => span.line > 0;
 
 /** Whether a fragment of the load wrote the span. */
 export const writtenInFragment = (span: Span): boolean =>
-  isPlaced(span) && !UNWRITTEN.has(span) && span.fragmentIndex !== undefined && span.fragmentIndex >= 0;
+  isPlaced(span) && span.fragmentIndex !== undefined && span.fragmentIndex >= 0;
 
 /** What tells one written place from another: its fragment, and where in it it begins and ends. */
 export const spanKey = ({ fragmentIndex, start, end }: Span): string => `${fragmentIndex}:${start}:${end}`;
@@ -64,9 +57,9 @@ export function inFragment(span: Span, fragmentIndex: number, fragment: string |
     : { start, end, line, column, fragmentIndex, fragment };
 }
 
-/** A parse tree's span, in the fragment its tree was read as; one already placed, or that no fragment wrote, as it is. */
+/** A parse tree's span, in the fragment its tree was read as; one already placed, or that has no place, as it is. */
 export function placedIn(span: Span, fragmentIndex: number, fragment: string | undefined): Span {
-  return span.fragmentIndex !== undefined || UNWRITTEN.has(span) ? span : inFragment(span, fragmentIndex, fragment);
+  return span.fragmentIndex !== undefined || !isPlaced(span) ? span : inFragment(span, fragmentIndex, fragment);
 }
 
 /** One source text of a bundle. Its name orders it and may select facet keys (`locale/es`, SPEC §2.7). */

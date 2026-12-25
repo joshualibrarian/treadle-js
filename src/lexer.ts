@@ -1,4 +1,4 @@
-import type { IntegerLiteral } from "./ast.ts";
+import { type IntegerLiteral, TAGS } from "./ast.ts";
 import {
   BYTE_ORDER_MARK,
   continuesName,
@@ -10,11 +10,11 @@ import {
   UNIT_DOT,
   WHITESPACE,
 } from "./characters.ts";
-import { firstIndexAtOrAfter } from "./collections.ts";
+import { firstIndexAtOrAfter, getOrCreate } from "./collections.ts";
 import type { ErrorCode, TreadleError } from "./errors.ts";
-import { characterText, codePointName, quoted, writtenText } from "./message-text.ts";
+import { characterText, codePointName, listed, quoted, writtenText } from "./message-text.ts";
 import type { Span } from "./source.ts";
-import { codePointEscape, isHighSurrogate, isLowSurrogate } from "./unicode-escape.ts";
+import { codePointEscape } from "./unicode-escape.ts";
 import { SUPERSCRIPT_DIGITS, SUPERSCRIPT_MINUS } from "./unit-text.ts";
 
 const WRITTEN_PUNCTUATION = [
@@ -56,10 +56,11 @@ const WRITTEN_PUNCTUATION = [
 
 type Punctuation = (typeof WRITTEN_PUNCTUATION)[number];
 
-/** Treadle's punctuation, longest first, so the first that matches where a token begins is the longest. */
-const PUNCTUATION: readonly Punctuation[] = [...WRITTEN_PUNCTUATION].sort(
-  (first, second) => second.length - first.length,
-);
+/** Treadle's punctuation by its first character, longest first, so the first that matches where a token begins is the longest. */
+const PUNCTUATION = new Map<string, Punctuation[]>();
+for (const written of [...WRITTEN_PUNCTUATION].sort((first, second) => second.length - first.length)) {
+  getOrCreate(PUNCTUATION, written[0]!, () => []).push(written);
+}
 
 /** Where a `${…}`'s text is written, from past its `${` to its `}`: the parser reads it in place. */
 type Interpolation = Pick<Span, "start" | "end" | "line" | "column">;
@@ -102,6 +103,7 @@ export type TokenKind = Token["kind"];
 type Mark = Pick<Span, "start" | "line" | "column">;
 
 const NEWLINE = 10;
+const STRING_STOPS: ReadonlySet<string> = new Set(['"', "\n", "\\", "$"]);
 const RADIX_NAMES: Readonly<Record<string, string>> = { x: "hexadecimal", b: "binary", o: "octal" };
 const ESCAPES: Readonly<Record<string, string>> = {
   n: "\n",
@@ -159,18 +161,19 @@ export class LexedSource {
   /** How many second halves of surrogate pairs are in `[from, to)`, each no column of its own. */
   pairsBetween(from: number, to: number): number {
     this.secondHalves ??= secondHalvesOfPairs(this.text);
-    if (!this.secondHalves.length) return 0;
-    return firstAtOrAfter(this.secondHalves, to) - firstAtOrAfter(this.secondHalves, from);
+    const halves = this.secondHalves;
+    if (!halves.length || from > halves[halves.length - 1]! || to <= halves[0]!) return 0;
+    return firstAtOrAfter(halves, to) - firstAtOrAfter(halves, from);
   }
 }
 
 function secondHalvesOfPairs(text: string): Int32Array {
   const found: number[] = [];
-  for (let at = 1; at < text.length; at++) {
-    if (isLowSurrogate(text.charCodeAt(at)) && isHighSurrogate(text.charCodeAt(at - 1))) found.push(at);
-  }
+  for (const { index } of text.matchAll(SURROGATE_PAIR)) found.push(index + 1);
   return Int32Array.from(found);
 }
+
+const SURROGATE_PAIR = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
 
 const firstAtOrAfter = (sorted: Int32Array, position: number): number =>
   firstIndexAtOrAfter(sorted.length, (index) => sorted[index]! < position);
@@ -226,11 +229,14 @@ class Lexer {
 
   private token(): void {
     const character = this.char();
+    if (WHITESPACE.has(character)) {
+      this.advance();
+      return;
+    }
     const from = this.mark();
-    if (WHITESPACE.has(character)) this.advance();
-    else if (character === "\n") this.lineBreak(from);
-    else if (this.startsWith("//")) this.comment(from);
-    else if (this.startsWith('"""')) this.multilineString(from);
+    if (character === "\n") this.lineBreak(from);
+    else if (character === "/" && this.startsWith("//")) this.comment(from);
+    else if (character === '"' && this.startsWith('"""')) this.multilineString(from);
     else if (character === '"') this.string(from);
     else if (isDigit(character)) this.number(from);
     else if (SUPERSCRIPT_DIGITS.has(character) || character === SUPERSCRIPT_MINUS) this.superscript(from);
@@ -250,7 +256,9 @@ class Lexer {
 
   /** The character at `at`, a whole code point, or "" at the end. */
   private codePoint(at = this.index): string {
-    return at < this.until ? String.fromCodePoint(this.source.codePointAt(at)!) : "";
+    if (at >= this.until) return "";
+    const code = this.source.codePointAt(at)!;
+    return code < 0x10000 ? this.source[at]! : String.fromCodePoint(code);
   }
 
   private startsWith(text: string): boolean {
@@ -295,7 +303,20 @@ class Lexer {
 
   /** The token from `from` to where reading has reached. */
   private emit(body: TokenBody, from: Mark): void {
-    this.tokens.push(Object.assign(body, { start: from.start, end: this.index, line: from.line, column: from.column }));
+    const token = body as Token;
+    token.start = from.start;
+    token.end = this.index;
+    token.line = from.line;
+    token.column = from.column;
+    this.tokens.push(token);
+  }
+
+  /** A string's text from here to the next character it reads apart: a quote, a line end, a `\` or a `$`. */
+  private plainText(): string {
+    const start = this.index;
+    do this.index++;
+    while (this.index < this.until && !STRING_STOPS.has(this.source[this.index]!));
+    return this.source.slice(start, this.index);
   }
 
   /** A string's or a tagged literal's token: its text, or where it interpolates, the segments it splits into. */
@@ -319,7 +340,8 @@ class Lexer {
   private comment(from: Mark): void {
     const isDocComment = this.startsWith("///");
     const textStart = this.index + (isDocComment ? 3 : 2);
-    while (!this.atEnd() && this.char() !== "\n") this.advance();
+    const lineEnd = this.source.indexOf("\n", this.index);
+    this.index = lineEnd < 0 ? this.until : Math.min(lineEnd, this.until);
     const text = this.source.slice(textStart, this.index);
     for (const match of text.matchAll(BIDI_ANYWHERE)) {
       this.report("bidi-control", bidiMessage(match[0]), this.markAt(textStart + match.index), {
@@ -359,7 +381,7 @@ class Lexer {
         this.advance();
       } else if (character === "\\") {
         text += this.escapeSequence();
-      } else if (this.startsWith("${")) {
+      } else if (character === "$" && this.startsWith("${")) {
         const interpolation = this.interpolation();
         // An unclosed `${` leaves the string an unterminated one, interpolating nothing, so its refusal is the first.
         if (interpolation === "unclosed") {
@@ -370,8 +392,7 @@ class Lexer {
         text = "";
         segments.push(interpolation);
       } else {
-        text += character;
-        this.advance();
+        text += this.plainText();
       }
     }
     if (!closed) {
@@ -575,14 +596,13 @@ class Lexer {
   }
 
   private name(): string {
-    let name = "";
+    const start = this.index;
     for (;;) {
       const character = this.codePoint();
-      if (!character || !(name ? continuesName(character) : isNameStart(character))) break;
-      name += character;
+      if (!character || !(this.index > start ? continuesName(character) : isNameStart(character))) break;
       this.advance(character.length);
     }
-    return foldName(name);
+    return foldName(this.source.slice(start, this.index));
   }
 
   private nameOrTagged(from: Mark): void {
@@ -601,7 +621,10 @@ class Lexer {
   private untaggedLiteral(from: Mark): void {
     this.report(
       "unexpected-character",
-      `this payload has no tag — write ${quoted("pattern`…`")} or ${quoted("instant`…`")}`,
+      `this payload has no tag — write ${listed(
+        TAGS.map((tag) => quoted(`${tag}\`…\``)),
+        { last: " or " },
+      )}`,
       from,
     );
     this.advance();
@@ -654,7 +677,7 @@ class Lexer {
   }
 
   private punctuation(from: Mark): void {
-    const punctuation = PUNCTUATION.find((written) => this.startsWith(written));
+    const punctuation = PUNCTUATION.get(this.char())?.find((written) => this.startsWith(written));
     if (punctuation) {
       this.advance(punctuation.length);
       this.emit({ kind: punctuation, text: punctuation }, from);

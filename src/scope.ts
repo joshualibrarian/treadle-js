@@ -1,5 +1,5 @@
 import { type Expr, isPrimitiveType, ungrouped } from "./ast.ts";
-import type { Binding, Container } from "./fields.ts";
+import { type Binding, type Container, isDefinition } from "./fields.ts";
 import type { Place } from "./place.ts";
 import type { NamesRead } from "./syntax.ts";
 import { isKeyed, type ShapeMark } from "./value.ts";
@@ -68,7 +68,8 @@ export function lookupDefinition(scope: Scope | undefined, name: string): Bindin
 export function definitionReferenced(expression: Expr, scope: Scope): Binding | undefined {
   const read = ungrouped(expression);
   if (read.kind !== "reference" || !read.definition || isPrimitiveType(read.name)) return undefined;
-  return lookupDefinition(scope, read.name);
+  const binding = lookupDefinition(scope, read.name);
+  return binding && isDefinition(binding) ? binding : undefined;
 }
 
 /** Whether a shape is evaluated in `scope`: the innermost frame that says decides. */

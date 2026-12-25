@@ -31,9 +31,9 @@ import {
   fieldPath,
   fixesPlace,
   joinChain,
+  literalWithin,
   type Operand,
   type Path,
-  pathOf,
   pathTo,
   type Requirement,
   reorderFields,
@@ -58,6 +58,7 @@ import {
   decidesFieldsWhereWhole,
   holdsOnlyAnnotations,
   isLiteralConstant,
+  mayWriteANameTwice,
   namedKeys,
   namesRead,
   readsNameAnywhere,
@@ -96,8 +97,8 @@ interface BindingContext {
   discoveredRules: Map<Entry, KeyRule>;
   /** Hears each key placed while a container is bound in passes, and whether it takes the place of what fixed none for it. */
   placing?: (key: string, how?: { takesPlace: boolean }) => void;
-  /** The keys refused as written twice while generating: what joins them in says nothing more of them (SPEC §7.2). */
-  writtenTwice?: Set<string>;
+  /** The literal whose entries are bound, where it may write a name twice: its entries of one name meet in no order (SPEC §2.2). */
+  literal?: object;
   /** Inside a template's body, where what binds is generated. */
   generating: boolean;
   /** The shape the container is written in, which its fields' values are (SPEC §3.2). */
@@ -130,7 +131,6 @@ interface Joining {
   /** The container is a shape: what a template generates there is demanded. */
   shape: boolean;
   report: { spanFor: (written: Span) => Span; path: Path };
-  writtenTwice: ReadonlySet<string>;
 }
 
 interface ContainerOptions {
@@ -228,9 +228,8 @@ function valueShape(field: Field | ComputedField, context: BindingContext): Shap
   return context.annotations && !field.optional ? undefined : context.shape;
 }
 
-/** A name a literal writes twice, as `duplicate-name` says it (SPEC §2.2). */
-export const duplicateFieldMessage = (name: string, { sigil = "" } = {}): string =>
-  `${quoted(`${sigil}${keyText(name)}`)} is written twice in one literal — write its fields in the first`;
+/** An edit a shape refuses, bound as a malformed entry (SPEC §9, §12.2). */
+const malformedEdit = <T extends Field | ComputedField>(entry: T): T => ({ ...entry, edit: false, malformed: true });
 
 /** A computed key as a fix-it spells it: as written, whatever it yields. */
 const COMPUTED_KEY = "(…)";
@@ -248,10 +247,6 @@ export const DESCRIBES_NO_FIELD =
 /** A load's binding: each literal's entries bound into one map of lazy fields, written ones, computed keys, then generated; its root's entries and annotations (SPEC §3.5, §7.2). */
 export class Binder {
   private readonly refusedEdits = new Set<Entry>();
-  /** Edits a shape refuses, bound as malformed entries that still declare their names (SPEC §2.2, §9). */
-  private readonly declaringRefusals = new WeakSet<Entry>();
-  /** The entries such an edit binds. */
-  private readonly declaredByRefusals = new WeakSet<Operand>();
   /** The shapes its literals hold that are not yet read whole: what a base reads before any load over it (`lazyIn`). */
   readonly unread = new Set<Lazy>();
 
@@ -275,7 +270,17 @@ export class Binder {
 
   /** The bundle's root entries, every fragment's, each read in the fragment it comes from. */
   bindRoot(fields: Map<string, Binding>, entries: readonly PlacedEntry[], place: Place): void {
-    this.bindInPasses(fields, entries, { place, discoveredRules: new Map(), generating: false, atRoot: true });
+    const byFragment = new Map<number | undefined, Entry[]>();
+    for (const { entry, fragmentIndex } of entries) getOrCreate(byFragment, fragmentIndex, () => []).push(entry);
+    const repeats = [...byFragment.values()].some(mayWriteANameTwice);
+    const context = {
+      place,
+      discoveredRules: new Map(),
+      generating: false,
+      atRoot: true,
+      ...(repeats ? { literal: {} } : {}),
+    };
+    this.bindInPasses(fields, entries, context);
   }
 
   /** What each fragment says of the bundle at its root, met (SPEC §4.4). */
@@ -364,9 +369,11 @@ export class Binder {
         : [],
     );
     const readsAnew = readsAnewIn(options);
+    const literal = mayWriteANameTwice(entries) ? {} : undefined;
     const context: BindingContext = {
       place: options.place,
       readsAnew,
+      ...(literal ? { literal } : {}),
       discoveredRules: new Map(),
       generating: false,
       shape: mark,
@@ -385,7 +392,7 @@ export class Binder {
           this.generator(
             fields,
             withWrittenFieldBefore(entries, deferred).map((d) => ({ ...d, scope })),
-            { readsAnew, mark, written: options.place?.written, origin: options.place?.origin },
+            { readsAnew, mark, literal, written: options.place?.written, origin: options.place?.origin },
           ),
         ]
       : undefined;
@@ -439,9 +446,10 @@ export class Binder {
     {
       readsAnew,
       mark,
+      literal,
       written,
       origin,
-    }: { readsAnew?: ReadsAnew; mark?: ShapeMark; written?: Place["written"]; origin?: Place },
+    }: { readsAnew?: ReadsAnew; mark?: ShapeMark; literal?: object; written?: Place["written"]; origin?: Place },
   ): FieldGenerator {
     const shape = mark !== undefined;
     const syntax = this.evaluator.syntax();
@@ -452,14 +460,13 @@ export class Binder {
         const made = new Map<string, Binding>();
         // Read where the literal lands, as it is written where the literal is.
         const place = new Place(() => landed, { ...(written ? { written } : {}), ...(origin ? { origin } : {}) });
-        const writtenTwice = new Set<string>();
         const context: BindingContext = {
           place,
           readsAnew,
+          ...(literal ? { literal } : {}),
           discoveredRules: new Map(),
           generating: false,
           shape: mark,
-          writtenTwice,
         };
         const placedAt = this.evaluator.within({ ...this.evaluator.textOf(syntax), path: report.path }, () =>
           this.bindInPasses(
@@ -478,7 +485,7 @@ export class Binder {
           const placed = placedAt.get(key);
           return placed === undefined ? undefined : entries[placed]?.after;
         };
-        this.joinGenerated(whole, made, home, { follows, earlier, shape, report, writtenTwice });
+        this.joinGenerated(whole, made, home, { follows, earlier, shape, report });
         return made.keys();
       },
     };
@@ -489,7 +496,7 @@ export class Binder {
     whole: KeyedValue,
     made: Map<string, Binding>,
     home: Map<string, Binding>,
-    { follows, earlier: { before, given }, shape, report, writtenTwice }: Joining,
+    { follows, earlier: { before, given }, shape, report }: Joining,
   ): void {
     const keys = [...whole.fields.keys()];
     const position = new Map(keys.map((key, i) => [key, i] as const));
@@ -516,19 +523,9 @@ export class Binder {
     );
     const moved = new Set<string>();
     let required: Set<string> | undefined;
-    // An edit a shape refuses still declares its name, so it is written twice as a field is (SPEC §2.2, §9).
-    const declares = (bound: Binding): boolean => !bound.malformed || this.declaredByRefusals.has(bound.chain[0]!);
     for (const [key, binding] of made) {
       const held = whole.fields.get(key);
       const writtenHere = home.get(key);
-      if (held && writtenHere && declares(writtenHere) && declares(binding)) {
-        if (!writtenTwice.has(key)) {
-          this.evaluator.within({ path: pathOf(binding) }, () =>
-            this.evaluator.fail("duplicate-name", duplicateFieldMessage(key), binding.span),
-          );
-        }
-        continue;
-      }
       // A malformed entry that repeats a name the container holds binds nothing (SPEC §12.2).
       if (held && binding.malformed) continue;
       // A malformed entry, or braces holding only annotations, fix no place for the field they write (SPEC §3.7, §12.2).
@@ -575,7 +572,7 @@ export class Binder {
     for (const entry of written) {
       if (isRefusedEdit(entry)) {
         this.refuseShapeEdit(headSpelled(entry), entry.span);
-        binding.push(this.declaringRefusal(entry));
+        binding.push(malformedEdit(entry));
       } else if (!isAnnotationEntry(entry)) {
         binding.push(entry);
       }
@@ -710,13 +707,6 @@ export class Binder {
     return decided;
   }
 
-  /** An edit a shape refuses: it binds ⊥ as a malformed entry does, and still declares its name (SPEC §2.2, §9). */
-  private declaringRefusal<T extends Field | ComputedField>(entry: T): T {
-    const refused = { ...entry, edit: false, malformed: true };
-    this.declaringRefusals.add(refused);
-    return refused;
-  }
-
   /** Binds one field into `container`, its value read in `scope`. Returns its key, where it binds one. */
   private bind(
     container: Scope,
@@ -728,8 +718,8 @@ export class Binder {
     if (written.malformed && computed) return undefined;
     const key = computed ? this.computedKey(container, written, scope, context) : written.name;
     if (key === undefined) return undefined;
-    // A computed key's edit a shape refuses is refused once its key is known, which it still declares.
-    const entry = computed && written.edit && container.isShape ? this.declaringRefusal(written) : written;
+    // A computed key's edit a shape refuses is refused once its key is known.
+    const entry = computed && written.edit && container.isShape ? malformedEdit(written) : written;
     const definition = entry.kind === "field" && entry.definition;
     if (definition) container.definitions ??= new Map();
     const home = (definition ? container.definitions : undefined) ?? container.fields;
@@ -737,7 +727,7 @@ export class Binder {
     const path: Path = context.annotations
       ? pathTo(this.evaluator.reading.path, ANNOTATIONS, step)
       : fieldPath(this.evaluator.reading.path, step, context);
-    const before = this.heldBefore(home, key, entry, context, { definition, path });
+    const before = this.heldBefore(home, key, entry);
     if (before === undefined) return undefined;
     const { existing, tookMalformedPlace, chainBefore = [] } = before;
     if (!existing && !tookMalformedPlace && !this.evaluator.budget.spendField()) return undefined;
@@ -753,8 +743,14 @@ export class Binder {
       edit: entry.edit,
       malformed: entry.malformed,
     };
-    const operand = writtenOperand(own, path);
-    if (this.declaringRefusals.has(entry)) this.declaredByRefusals.add(operand);
+    const operand = writtenOperand(
+      own,
+      path,
+      context.literal && {
+        literal: literalWithin(context.literal, `${span.fragmentIndex} ${definition ? "#" : ""}${key}`),
+        entry: {},
+      },
+    );
     if (existing) {
       const placed = fixesPlace(existing);
       this.contribute(existing, entry, operand);
@@ -795,13 +791,11 @@ export class Binder {
     return key;
   }
 
-  /** What `home` holds at `key` before `entry` binds it: another fragment's field, a malformed entry of its own fragment whose place it takes, and none where it writes the name twice (SPEC §2.2, §12.2). */
+  /** What `home` holds at `key` before `entry` binds it: another entry's field, which it meets, or a malformed entry of its own fragment whose place it takes; none where it is malformed beside an entry of its own fragment, and binds nothing (SPEC §2.2, §12.2). */
   private heldBefore(
     home: Map<string, Binding>,
     key: string,
     entry: Field | ComputedField,
-    context: BindingContext,
-    { definition, path }: { definition: boolean; path: Path },
   ): { existing?: Binding; tookMalformedPlace: boolean; chainBefore?: Operand[] } | undefined {
     const existing = home.get(key);
     if (existing && this.evaluator.base?.owns(existing)) throw new BaseClash(key);
@@ -809,16 +803,8 @@ export class Binder {
     const chain = existing?.chain as WrittenOperand[] | undefined;
     const taken = chain?.findIndex((operand) => operand.span.fragmentIndex === fragment) ?? -1;
     if (!existing || !chain || taken < 0) return { existing, tookMalformedPlace: false };
-    if (entry.malformed && !this.declaringRefusals.has(entry)) return undefined;
-    const sameFragment = chain[taken]!;
-    if (!sameFragment.malformed || this.declaredByRefusals.has(sameFragment)) {
-      const sigil = context.annotations === true ? "@" : definition ? "#" : "";
-      this.evaluator.within({ path }, () =>
-        this.evaluator.fail("duplicate-name", duplicateFieldMessage(key, { sigil }), entry.keySpan),
-      );
-      if (!definition) context.writtenTwice?.add(key);
-      return undefined;
-    }
+    if (entry.malformed) return undefined;
+    if (!chain[taken]!.malformed) return { existing, tookMalformedPlace: false };
     if (taken > 0) {
       existing.chain.splice(taken, 1);
       return { existing, tookMalformedPlace: true };
@@ -970,14 +956,8 @@ export class Binder {
 
   private requirementsOf(entries: readonly Entry[], scope: Scope, mark: ShapeMark | undefined): Requirement[] {
     const requirements: Requirement[] = [];
-    const guarded = new Set<string>();
     for (const entry of entries) {
       if (entry.kind !== "requirement") continue;
-      if (guarded.has(entry.whenPresent)) {
-        this.evaluator.fail("duplicate-name", duplicateFieldMessage(entry.whenPresent, { sigil: "?" }), entry.span);
-        continue;
-      }
-      guarded.add(entry.whenPresent);
       const requirement: Requirement = {
         whenPresent: entry.whenPresent,
         shape: this.lazyIn(entry.shape, scope, mark),

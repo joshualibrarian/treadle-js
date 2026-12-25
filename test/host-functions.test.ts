@@ -125,12 +125,14 @@ test("two of a host's functions meet only where they are one function, at the lo
   const { functions } = pantry();
   const source = `${PANTRY}same: $pantry.restock & $pantry.restock\nother: $pantry.restock & $pantry.within`;
   const atLoad = loadOne(source, { standardLibrary: true, constants: { pantry: functions } });
-  assert.deepEqual(messages(atLoad), ["other: a function meets only `_` and itself, not another function"]);
+  assert.deepEqual(messages(atLoad), [
+    "other: a function meets only `_`, `#function` and itself, not another function",
+  ]);
   assert.equal(inspect(field(atLoad, "same")), "$pantry.restock(item, after)");
   const evaluation = loadedClean(source);
   assert.equal(inspect(runField(evaluation, "same", { pantry: functions }).value), "$pantry.restock(item, after)");
   assert.deepEqual(messages(runField(evaluation, "other", { pantry: functions })), [
-    "other: a function meets only `_` and itself, not another function",
+    "other: a function meets only `_`, `#function` and itself, not another function",
   ]);
 });
 
@@ -290,4 +292,10 @@ test("a sequence crosses with its order, so two that differ only in order are as
     }),
   );
   assert.deepEqual(toHost(evaluation.root), { x: "a", y: "b" });
+});
+
+test("a host's function meets a contract's `#function`, and its calls are answered", () => {
+  const evaluation = loadedClean("$tools: { twice: #function }\nfour: $tools.twice(2)");
+  const twice = (x: number) => x * 2;
+  assert.equal(inspect(runField(evaluation, "four", { tools: { twice } }).value), 4);
 });

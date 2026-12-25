@@ -189,6 +189,17 @@ test("the emitted types are what toHost exports by default, where an exact numbe
   assert.deepEqual(toHost(evaluation.root), { x: { d: { value: "3/2", unit: "h" }, r: "1/3", f: 0.5, n: 2 } });
 });
 
+test("a colour is emitted as the string toHost exports, and an instant as its milliseconds", () => {
+  const source = "#t: { c: #color, at: #instant }";
+  const emitted = emitTypeScript(reflect(source));
+  assert.match(emitted, /c: string;/);
+  assert.match(emitted, /at: number;/);
+  const evaluation = assertClean(
+    loadMany(`${source}\nx: #t & { c: color\`#F80\`, at: instant\`1970-01-01T00:00:01Z\` }`),
+  );
+  assert.deepEqual(toHost(evaluation.root), { x: { c: "#ff8800", at: 1000 } });
+});
+
 test("a reference with what its annotations say beside it is spelt as the reference", () => {
   const emitted = emitTypeScript(
     reflect(
@@ -227,4 +238,14 @@ test("a quantity type only a key rule gives declares TreadleQuantity too, in a s
     assert.match(emitted, /interface TreadleQuantity/, shape);
     assert.match(emitted, /\[key: string\]: TreadleQuantity/, shape);
   }
+});
+
+test("a function never crosses, so a field holding one is optional and never, and a function's arm leaves a union", () => {
+  const emitted = emitTypeScript(
+    reflect("#tool: { name: #string, run: #function, twice(x): x * 2 }", "#part: #function | #string"),
+  );
+  assert.match(emitted, /run\?: never;/);
+  assert.match(emitted, /twice\?: never;/);
+  assert.match(emitted, /name: string;/);
+  assertCompiles(emitted);
 });

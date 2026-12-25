@@ -19,9 +19,11 @@ export type {
   KeyRulePredicate,
   PrimitiveType,
   RequirementEntry,
+  ScalarType,
   UnaryOperator,
   UseEntry,
 } from "./ast.ts";
+export { bareColors, type TaggedColors, taggedColors } from "./bare-colors.ts";
 export { type BudgetSpent, type Budgets, DEFAULT_BUDGETS } from "./budgets.ts";
 export type { ContractDeclaration, Declarations, FacetDeclaration } from "./declarations.ts";
 export { compareShapes, type DriftFinding, type DriftOptions, type HostShapes, type Presence } from "./drift.ts";
@@ -39,7 +41,7 @@ export { type ExportOptions, toHost } from "./export.ts";
 export { type Binding, type Definition, isUnfilled, writtenSpans } from "./fields.ts";
 export { type Formatted, format } from "./format.ts";
 export { type MeetResult, meet, unansweredDemands } from "./host-meet.ts";
-export { exact, type FromHostOptions, fromHost, instant, inUnit, quantity } from "./import.ts";
+export { color, exact, type FromHostOptions, fromHost, instant, inUnit, quantity, tagged } from "./import.ts";
 export { localeTags, resolveLocalized, resolveText } from "./locales.ts";
 export { type ParseOptions, parse } from "./parser.ts";
 export { compilePattern, Pattern, PatternError, type PatternOptions } from "./pattern.ts";
@@ -74,6 +76,7 @@ export type {
 export { checkSchema } from "./schema-check.ts";
 export { type Fragment, HOST_FRAGMENT_INDEX, type Span } from "./source.ts";
 export { STANDARD_LIBRARY } from "./standard-library.ts";
+export type { TagParser } from "./tags.ts";
 export {
   bundlesIn,
   type FileFragment,

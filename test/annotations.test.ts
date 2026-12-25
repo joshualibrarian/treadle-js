@@ -261,3 +261,26 @@ test("a shape that writes no annotation has none, and a refused edit in it is no
   assert.deepEqual(codes(evaluation), ["syntax"]);
   assert.equal(annotationsOf(field(evaluation, "#d")), undefined);
 });
+
+test("what a derived shape says of a field it inherits holds where a definition meets it, whichever is read first", () => {
+  const node = `#tier: "a" | "b" | "c"\n#n: { h?: #bool & { @p: *"a" | #tier }, e?: { x?: #int } & { @p: *"a" | #tier } }\n`;
+  const sky = `#s: #n & { h?: { @p: "c" }, e?: { @p: "c" } }\n`;
+  // `#s` read before `#p`, and `#p` before `#s`, which a later fragment writes beside it.
+  for (const fragments of [
+    [`${node}${sky}#p: #n`, "#p: #s & {}"],
+    [`${node}#p: #n`, `${sky}#p: #s & {}`],
+  ]) {
+    const evaluation = assertClean(loadOf(fragments, { standardLibrary: true }));
+    const p = field(evaluation, "#p");
+    const said = [annotationsOf(p, "h"), annotationsOf(field(p, "e"))].map((each) => toHost(field(each, "p")));
+    assert.deepEqual(said, ["c", "c"], fragments.join(" ⁞ "));
+    const described = ofKind(definitionAt(describeDefinitions(evaluation), "#p").type, "struct").fields;
+    assert.deepEqual(
+      described.map(({ name, annotations }) => [name, annotations]),
+      [
+        ["h", { p: "c" }],
+        ["e", { p: "c" }],
+      ],
+    );
+  }
+});

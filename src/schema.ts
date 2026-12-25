@@ -1,13 +1,17 @@
-import type { PrimitiveType } from "./ast.ts";
+import type { ScalarType } from "./ast.ts";
 import type { UnitKind } from "./units.ts";
 
-/** Why a type has no description: a shape met again inside itself, a range of quantities or instants, a function, or ⊥, which a value nested past this host's stack reads as. */
-export type UnknownNote = "cyclic" | "range" | "function" | "error";
+/** Why a type has no description: a shape met again inside itself, a range of quantities or instants, or ⊥, which a value nested past this host's stack reads as. */
+export type UnknownNote = "cyclic" | "range" | "error";
 
 /** A value's shape as a host-neutral type (SPEC §12.3), tagged by `kind`; one value's type is one object, wherever it is reached. */
 export type SchemaType =
   | { readonly kind: "any" }
-  | { readonly kind: "scalar"; readonly name: PrimitiveType }
+  | { readonly kind: "scalar"; readonly name: ScalarType }
+  /** `#function`, or a function a shape gives: never data (SPEC §7.1). */
+  | { readonly kind: "function" }
+  /** The type of a host's own tag, `#sku`, named by the tag (SPEC §8.1). */
+  | { readonly kind: "tag"; readonly name: string }
   | { readonly kind: "literal"; readonly value: string | number | boolean | null }
   | { readonly kind: "quantity"; readonly value: number | string; readonly unit: string }
   | { readonly kind: "range"; readonly low?: number | string; readonly high?: number | string }

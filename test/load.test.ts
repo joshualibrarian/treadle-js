@@ -27,13 +27,11 @@ test("a document is not changed by loading it, the same parse loads twice, the s
 });
 
 test("an error keeps its fragment's name when the same parse is loaded again under another", () => {
-  const document = parse("a: 1\na: 2");
+  const document = parse("a = 1\na = 2");
   const first = load([{ name: "recipe", document }], { standardLibrary: false });
   const second = load([{ name: "menu", document }], { standardLibrary: false });
-  assert.deepEqual(placedOf(first), [
-    "recipe:2:1: `a` is written twice in one literal — write its fields in the first",
-  ]);
-  assert.deepEqual(placedOf(second), ["menu:2:1: `a` is written twice in one literal — write its fields in the first"]);
+  assert.deepEqual(placedOf(first), ["recipe:2:1: `a` is edited twice in one literal — keep one edit"]);
+  assert.deepEqual(placedOf(second), ["menu:2:1: `a` is edited twice in one literal — keep one edit"]);
 });
 
 test("what a computed key read in one load is that load's, so the same parse loaded twice says the same", () => {

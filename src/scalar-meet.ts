@@ -196,6 +196,8 @@ export class ScalarMeet {
     const holds =
       (type.name === "string" && other.kind === "string") ||
       (type.name === "instant" && other.kind === "instant") ||
+      (type.name === "function" && other.kind === "function") ||
+      (other.kind === "tagged" && type.name === other.tag) ||
       (type.name === "int" && other.kind === "number" && isInteger(other)) ||
       (type.name === "rational" && other.kind === "number" && isExact(other)) ||
       (type.name === "float" && other.kind === "number" && isFloat(other));

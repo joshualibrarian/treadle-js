@@ -76,6 +76,8 @@ interface Searching {
   held: () => readonly Value[];
   settled: boolean;
   at: Path;
+  /** Whether an arm's search of the load read the container that holds it before. */
+  again?: boolean;
 }
 
 /** The search for a ⊥ an arm's own meet introduced: one where none of its operands held one (SPEC §12.2). */
@@ -85,33 +87,39 @@ class Refuting {
   /** Each value searched, and whether it was searched as settled. */
   private readonly searched = new Map<Value, boolean>();
 
-  /** `holding`, the containers a search found whole and holding no ⊥, which no search reads again. */
+  /** `holding`, the containers a search found whole and holding no ⊥, which no search reads again; `readByArms`, each container an arm's search of the load has read. */
   constructor(
     private readonly evaluator: Evaluator,
     private readonly holding: WeakSet<Value>,
+    private readonly readByArms: WeakSet<Value>,
   ) {}
 
   /** Searches `value`, whose operands' values at its place are `held`; `settled` once what it holds is its own. */
-  search(value: Value, { held, settled, at }: Searching): Search {
+  search(value: Value, { held, settled, at, again }: Searching): Search {
     if (value.kind === "bottom") {
       const introduced = settled && !held().some((operand) => operand.kind === "bottom");
       if (introduced) this.at = at;
       return introduced ? "refuted" : "holds";
     }
+    // What holds no fields or items holds no ⊥ to find: its container's first reading is paid by the meet that made it, and each later one pays a step for it.
+    if (value.kind !== "list" && !isKeyed(value)) {
+      if (again) this.evaluator.budget.spendStep();
+      return "holds";
+    }
     if (this.holding.has(value)) return "holds";
     const searched = this.searched.get(value);
     if (searched === true || (searched === false && !settled) || !this.evaluator.budget.spendStep()) return "holds";
     this.searched.set(value, settled);
+    const readAgain = this.readByArms.has(value);
+    this.readByArms.add(value);
     return this.evaluator.withinDepth<Search>("holds", () =>
       value.kind === "list"
-        ? this.items(value, { held, settled, at })
-        : isKeyed(value)
-          ? this.fields(value, { held, settled, at })
-          : "holds",
+        ? this.items(value, { held, settled, at, again: readAgain })
+        : this.fields(value, { held, settled, at, again: readAgain }),
     );
   }
 
-  private items(list: ValueOf<"list">, { held, settled, at }: Searching): Search {
+  private items(list: ValueOf<"list">, { held, settled, at, again }: Searching): Search {
     let whole = true;
     for (const index of list.items.keys()) {
       const item = this.evaluator.thunks.guarded(() => itemAt(list, index)!);
@@ -123,7 +131,7 @@ class Refuting {
           return other ? [other] : [];
         }),
       );
-      const found = this.search(item, { held: there, settled, at: pathTo(at, index) });
+      const found = this.search(item, { held: there, settled, at: pathTo(at, index), again });
       if (found !== "holds") return found;
       whole &&= this.holds(item);
     }
@@ -131,7 +139,7 @@ class Refuting {
     return "holds";
   }
 
-  private fields(claim: KeyedValue, { held, settled, at }: Searching): Search {
+  private fields(claim: KeyedValue, { held, settled, at, again }: Searching): Search {
     let whole = !claim.generators?.length;
     for (const [key, field] of claim.fields) {
       if (writtenOnlyByMalformedEntries(field)) continue;
@@ -151,7 +159,7 @@ class Refuting {
           return read ? [read] : [];
         }),
       );
-      const found = this.search(value, { held: there, settled: settled || reads, at: pathTo(at, key) });
+      const found = this.search(value, { held: there, settled: settled || reads, at: pathTo(at, key), again });
       if (found !== "holds") return found;
       whole &&= this.holds(value);
     }
@@ -201,6 +209,8 @@ export class Meets {
   private readonly requirementsAt = new WeakMap<KeyedValue, Map<string, Value | undefined>>();
   /** The containers an arm's search found whole and holding no ⊥, read by no search again (SPEC §12.2). */
   private readonly holdingNoBottom = new WeakSet<Value>();
+  /** Each container an arm's search has read. */
+  private readonly readByArms = new WeakSet<Value>();
   private hostMeeting = false;
 
   /** How every meet of the load compares arms: a field a closed shape refuses unread, a shape only as far as built. */
@@ -334,7 +344,7 @@ export class Meets {
 
   /** Where a conflict the arm's own meet introduced makes it ⊥: none of its `operands` held one (SPEC §12.2). */
   private refutes(arm: Value, operands: readonly Value[]): Refutation | undefined {
-    const refuting = new Refuting(this.evaluator, this.holdingNoBottom);
+    const refuting = new Refuting(this.evaluator, this.holdingNoBottom, this.readByArms);
     const {
       value: found,
       said,
@@ -441,7 +451,7 @@ export class Meets {
       // A `*` on an arm that is a disjunction marks every arm it brings.
       if (arm.kind === "disjunction") {
         for (const { value, isDefault } of arm.arms) {
-          written.push({ value, marks: starred || isDefault ? marking : undefined });
+          written.push({ value, marks: starred || isDefault ? marking : undefined, via: arm });
         }
       } else {
         written.push({ value: arm, marks: starred ? marking : undefined });

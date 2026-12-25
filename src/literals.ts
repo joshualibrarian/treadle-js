@@ -1,15 +1,18 @@
-import type { Expr, ExprOf } from "./ast.ts";
+import { type Expr, type ExprOf, TAGS } from "./ast.ts";
 import { ownEntry } from "./collections.ts";
+import { COLOR_HINT } from "./colors.ts";
 import type { Evaluator } from "./evaluator.ts";
 import { type Binding, LIST_TAIL, type Path, pathTo, writtenOperand } from "./fields.ts";
+import { reasonOf } from "./host-functions.ts";
 import { holdsInstant, INSTANT_RANGE_TEXT, instantValue, parseInstant } from "./instants.ts";
-import { clipped, quoted, withArticle } from "./message-text.ts";
+import { clipped, listed, quoted, taggedText, withArticle } from "./message-text.ts";
 import { floatValue, integerValue, numberValueOf } from "./numbers.ts";
 import { ShortCircuit } from "./operators.ts";
 import { PatternError, tryCompilePattern } from "./pattern.ts";
 import { itemPlace, type Place } from "./place.ts";
 import { definitionReferenced, readAsClaim, type Scope } from "./scope.ts";
 import { patternRefusalAt } from "./syntax.ts";
+import { canonicalText, taggedValue } from "./tags.ts";
 import { singleUnitName, unitTerms } from "./unit-text.ts";
 import { unknownUnit } from "./units.ts";
 import { BOTTOM, isKeyed, roleOf, type Syntax, type Value, type ValueOf } from "./value.ts";
@@ -96,11 +99,15 @@ export class Literals {
 
   tagged(tagged: ExprOf<"tagged">, scope: Scope): Value {
     const evaluator = this.evaluator;
-    if (tagged.tag !== "pattern" && tagged.tag !== "instant") {
+    const hostTags = evaluator.declarations.tags;
+    if (!TAGS.includes(tagged.tag) && !Object.hasOwn(hostTags, tagged.tag)) {
       // An unknown tag is ⊥ before its payload is read, at load whatever the payload waits for (SPEC §8.1, §10.4).
       return evaluator.fail(
         "unknown-tag",
-        `${quoted(tagged.tag)} names no tag — the tags are \`pattern\` and \`instant\``,
+        `${quoted(tagged.tag)} names no tag — the tags are ${listed(
+          [...TAGS, ...Object.keys(hostTags)].map((tag) => `\`${tag}\``),
+          { last: " and " },
+        )}`,
         tagged.span,
       );
     }
@@ -128,6 +135,7 @@ export class Literals {
       }
       return { kind: "pattern", pattern };
     }
+    if (tagged.tag !== "instant") return this.heldByText(tagged, source);
     const read = parseInstant(source);
     if ("why" in read) return evaluator.fail("instant-syntax", read.why, tagged.span);
     if (!holdsInstant(read.ms)) {
@@ -138,6 +146,26 @@ export class Literals {
       );
     }
     return instantValue(read.ms);
+  }
+
+  /** A colour, or a value of a host's tag, read from its payload: ⊥ where the payload is none of the tag's, or its parser cannot answer (SPEC §8.1, §8.4). */
+  private heldByText(tagged: ExprOf<"tagged">, source: string): Value {
+    const { tag, span } = tagged;
+    const evaluator = this.evaluator;
+    const written = taggedText(tag, source);
+    let text: unknown;
+    try {
+      text = canonicalText(tag, source, evaluator.declarations.tags);
+    } catch (thrown) {
+      const why = reasonOf(thrown);
+      return evaluator.fail("host-failure", `the host could not read ${written}${why ? ` — ${why}` : ""}`, span);
+    }
+    if (typeof text === "string") return taggedValue(tag, text);
+    if (tag === "color") return evaluator.fail("color-syntax", `${written} is not a colour — ${COLOR_HINT}`, span);
+    if (text === undefined || text === null) {
+      return evaluator.fail("tag-syntax", `${written} is no payload of the host's tag ${quoted(tag)}`, span);
+    }
+    return evaluator.fail("host-failure", `the host's tag ${quoted(tag)} gives no text for ${written}`, span);
   }
 
   list(list: ExprOf<"list">, scope: Scope, place: Place | undefined): Value {

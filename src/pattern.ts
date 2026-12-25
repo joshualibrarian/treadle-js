@@ -1,5 +1,5 @@
 import { Budget, type Budgets, budgetsOf } from "./budgets.ts";
-import { pushAll } from "./collections.ts";
+import { getOrCreate, pushAll } from "./collections.ts";
 import type { ErrorCode } from "./errors.ts";
 import { isStackOverflow, nestedTooDeep } from "./host-stack.ts";
 import { counted, patternText, quoted, writtenText } from "./message-text.ts";
@@ -85,9 +85,15 @@ export class Pattern {
     return budget.exhausted ? undefined : matched;
   }
 
-  /** @internal Whether the whole of `subject` matches, each step charged to `budget`; undefined where it ran out first. */
+  /** @internal Whether the whole of `subject` matches, each step charged to `budget`, once for each subject where
+   *  `budget` keeps answers; undefined where it ran out first. */
   test(subject: string, budget: Budget): boolean | undefined {
-    return new ThompsonMatcher(this.program, this.source, subject, budget).matches();
+    const answered = budget.answers && getOrCreate(budget.answers, this, () => new Map<string, boolean>());
+    const known = answered?.get(subject);
+    if (known !== undefined) return known;
+    const hit = new ThompsonMatcher(this.program, this.source, subject, budget).matches();
+    if (hit !== undefined) answered?.set(subject, hit);
+    return hit;
   }
 }
 

@@ -17,7 +17,7 @@ Both implementations of treadle, treadle-js and [treadle-jvm](https://github.com
 9. **Doc comments live in the tree; other trivia does not.** `///` attaches to the entry after it, whatever its kind, and survives parsing, so reflection can carry it. `//` comments and whitespace are dropped by the lexer: the tree does not round-trip its source.
 10. **Untrusted input is the design point, so nothing recurses without a wall.** Documents travel, and a host evaluates a stranger's source. The parser charges a level of `depth` for each bracket and for each link of a chain of operators or members, and the evaluator for each level it nests: one budget, since it is one question asked at two phases (SPEC §11). An interpolation's text spends it too, and a pattern's groups are bounded by it; a chain of `&`, or of `|`, is one node holding its operands, so it nests one level however long. A walk over a value works out each value once however many paths share it — reflection, host data read in, and the export's size, which counts a value once for every path that reaches it, the annotations `annotationsUnder` writes included — and what a run keeps grows linearly in the formulas it reads. Patterns are matched by treadle's own linear-time engine, never the host's regex engine.
 11. **Export is charged to the steps.** When the load is whole, the size of what it exports — a value once for every path that reaches it, and each container's annotations as `annotationsUnder` writes them — is charged to its steps, so a load that is clean exports in bounded size, and a load or a run that a budget stops is ⊥ (SPEC §11).
-12. **The standard library spends budgets of its own.** What the load reads of the standard library for its own sake — its source, literals, patterns, axes, contracts and bindings — is read under the default budgets and counts of its own, whatever the host gives; what a document evaluates of it spends the document's budgets.
+12. **The standard library spends budgets of its own.** What the load reads of the standard library for its own sake — its source, literals, patterns, axes, contracts and bindings — is read under the default budgets and counts of its own, whatever the host gives; what a document evaluates of it spends the document's budgets. It is read once for each host's declarations: a load with it ahead is built over the library's own load (19).
 13. **The conformance suite is the test that counts.** The language's conformance suite runs with the tests, and a checkout without it fails, because the suite is the claim that the implementation conforms to the language version it pins. Each way of attacking the evaluator — nesting, doubling, huge ranges, runaway numbers — has a test of its own.
 14. **No runtime dependencies.** A host evaluates a stranger's source, and every dependency would be another party to trust with it.
 
@@ -179,6 +179,9 @@ conversion.ts     a quantity in another unit, and two quantities compared and or
 quantities.ts     a quantity's operators: units multiplied, amounts added in one dimension, points and levels
                   moved, as treadle-jvm's `eval/Quantities.kt` (SPEC §6.2)
 instants.ts       an instant's payload, the range treadle holds, and its literal (SPEC §8.3)
+colors.ts         a colour's payload and its canonical text (SPEC §8.4)
+tags.ts           a value a tag holds by its canonical text, a colour or a host's tag's, and a host's tag's name
+                  and parser (SPEC §8.1)
 fdlibm.ts         exp, log, log10 and pow, ported line for line from fdlibm 5.3, so every
                   implementation returns the same double
 math-built-in.ts  math.ln, math.log10, math.exp, math.exact, math.sum and math.fold as a document

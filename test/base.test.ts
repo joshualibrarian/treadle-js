@@ -11,6 +11,7 @@ import {
   formatError,
   type LoadOptions,
   load,
+  type StructValue,
   toHost,
   verify,
 } from "../src/index.ts";
@@ -34,6 +35,12 @@ const GRAMMAR: Fragment[] = [
 ];
 const SHELF: Record<string, Fragment[]> = { sides: [{ source: "salad: #node & { serves: 2 }" }] };
 const imports = (bundle: string) => SHELF[bundle] ?? null;
+
+/** A load's root, which is a struct. */
+const rootOf = ({ root }: Evaluation): StructValue => {
+  assert.equal(root.kind, "struct");
+  return root as StructValue;
+};
 
 const said = (evaluation: Evaluation) => ({
   root: toHost(evaluation.root),
@@ -93,6 +100,20 @@ test("it spends the same however often, and after whatever, it is loaded over th
   assert.deepEqual([steps[0], steps[2], steps[4]], [steps[0], steps[0], steps[0]], `${steps.join(", ")}`);
 });
 
+test("a load with the standard library ahead is built over the library's own load, read once", () => {
+  const bool = (source: string) => rootOf(load([{ source }])).definitions?.get("bool");
+  assert.ok(bool("a: #bool & true") === bool("b: 3km"));
+  assert.ok(bool("~length: { league: 1 }\na: 1league") !== bool("b: 3km"));
+});
+
+test("a contract the load writes reads no claim of the base, as in the load of both", () => {
+  const over = heldToBoth([{ name: "dish", source: "$fx: { n: 1..twice(lapse) }" }]);
+  assert.deepEqual(
+    verify(over).map(({ code }) => code),
+    ["unknown-name"],
+  );
+});
+
 test("a requirement the base writes is applied by the load that arms it, and the base spends nothing for it", () => {
   const base = load(GRAMMAR, { imports });
   const order = (width: string): Fragment[] => [
@@ -105,15 +126,37 @@ test("a requirement the base writes is applied by the load that arms it, and the
   assert.deepEqual([budget.stepsTaken, errors.length], spent);
 });
 
-test("where it writes what the base writes, it is the load of both, and the base is as it was", () => {
+test("where it writes a root name the base writes, that name and what reads it are read again, and the rest is the base's", () => {
+  const base = load(GRAMMAR, { imports });
+  const was = JSON.stringify(said(base));
+  const over = heldToBoth(
+    [{ name: "dish", source: 'lapse: { becomes: "kept" }\ntwice(x) = x * 3\nthrice: twice(1)' }],
+    {},
+    { base },
+  );
+  assert.ok(rootOf(over).fields.get("lapse") !== rootOf(base).fields.get("lapse"), "another");
+  const reshaped = heldToBoth(
+    [{ name: "dish", source: '#node: { colour?: #string }\nleaf: #node & { colour: "red" }' }],
+    {},
+    { base },
+  );
+  for (const name of ["node", "menu"])
+    assert.ok(rootOf(reshaped).definitions?.get(name) !== rootOf(base).definitions?.get(name), "another");
+  for (const name of ["slug", "rect"])
+    assert.ok(rootOf(reshaped).definitions?.get(name) === rootOf(base).definitions?.get(name), "the same");
+  assert.ok(rootOf(reshaped).fields.get("lapse") === rootOf(base).fields.get("lapse"), "the same");
+  assert.equal(JSON.stringify(said(base)), was);
+});
+
+test("where it writes a contract, an axis or a fragment's name the base writes, a key rule or a requirement at the root, or a root name the base writes by a comprehension, it is the load of both", () => {
   const base = load(GRAMMAR, { imports });
   const was = JSON.stringify(said(base));
   for (const source of [
-    'lapse: { becomes: "kept" }',
-    '#node: { colour?: #string }\nleaf: #node & { colour: "red" }',
     "$site: { m?: #int }",
     "~stretch: { beat: 1 }",
     'for k in ["lapse"] { (k): { at: 1 } }',
+    "_: #node",
+    "?gift: { lapse: { becomes: #string } }\ngift?: #bool",
   ]) {
     heldToBoth([{ name: "dish", source }], {}, { base, over: false });
   }
@@ -121,7 +164,7 @@ test("where it writes what the base writes, it is the load of both, and the base
   assert.equal(JSON.stringify(said(base)), was);
 });
 
-test("a base that said an error, or was handed constants, is no base: the load is the load of both", () => {
+test("a base that said an error is no base, nor one handed constants other than the load's", () => {
   const broken: Fragment[] = [{ name: "schema", source: '#node: { serves: #int }\noops: #node & { serves: "many" }' }];
   const own: Fragment[] = [{ name: "dish", source: "pancakes: #node & { serves: 4 }" }];
   assert.deepEqual(said(load(own, { base: load(broken) })), said(load([...broken, ...own])));
@@ -129,13 +172,17 @@ test("a base that said an error, or was handed constants, is no base: the load i
   assert.deepEqual(said(load(own, { imports, base: handed })), said(load([...GRAMMAR, ...own], { imports })));
 });
 
-test("a base that reads an oracle is no base: its loads answer it at load", () => {
+test("a base that reads an oracle is a base for loads that answer it alike, and for no other", () => {
   const reads: Fragment[] = [{ name: "schema", source: "$site: { n: #int }\nguests: $site.n" }];
   const own: Fragment[] = [{ name: "dish", source: "dinner: guests + 1" }];
-  const over = load(own, { constants: { site: { n: 3 } }, base: load(reads) });
-  const both = load([...reads, ...own], { constants: { site: { n: 3 } } });
+  const constants = { site: { n: 3 } };
+  const over = load(own, { constants, base: load(reads) });
+  const both = load([...reads, ...own], { constants });
   assert.deepEqual(said(over), said(both));
   assert.equal(over.budget.stepsTaken, both.budget.stepsTaken);
+  const alike = load(own, { constants: { ...constants }, base: load(reads, { constants }) });
+  assert.deepEqual(said(alike), said(both));
+  assert.ok(alike.budget.stepsTaken < both.budget.stepsTaken);
 });
 
 test("a base that reads the device is no base: each load over it answers it from its own", () => {

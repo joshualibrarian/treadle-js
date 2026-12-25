@@ -301,6 +301,23 @@ test("a read of a field the claim leaves missing says nothing, met with the shap
   assertWrittenAgainst(loadOne("#S: { b: { ?k: { k: _ } }, k: null | {} }\ny: #S & { b: y.k }"), "y", "S");
 });
 
+test("a field holding a choice of a function's results is not missing where it is read", () => {
+  const shapes = [
+    "#ref: { bundle?: #string, node?: #string }",
+    "#tint: { darken: #string, by?: #int }",
+    "#ink: (#string | #tint | #ref)",
+    "dark(c, a): #tint & { darken: c, by: a }",
+    "#pair: { base: #ink, edge: #ink }",
+  ].join("\n");
+  const ink = assertClean(loadOne(`${shapes}\nink: #pair & { base: dark("teal", 3), edge: base }\ncopied: ink.base`));
+  const teal = { darken: "teal", by: 3 };
+  assert.deepEqual(toHost(ink.root), { ink: { base: teal, edge: teal }, copied: teal });
+  assert.deepEqual(messages(loadOne(`${shapes}\nink: #pair & { base: dark("teal", 3) }\nwrong: #string & ink.base`)), [
+    "ink.edge: has no value — its shape requires #string | { darken, by } | { bundle, node }",
+    "wrong: a struct is not a #string",
+  ]);
+});
+
 test("a requirement's fault the load said is not said again", () => {
   const order = loadOf(
     [["main", "#order: { gift?: #bool, label?: #string, ?gift: { label: nope } }\nx: #order & { gift: true }"]],

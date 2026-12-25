@@ -162,6 +162,8 @@ function scalarExport(value: Value, options: ExportOptions): unknown {
         : { value: exportNumber(numberValueOf(value), options.exact), unit: value.unit };
     case "instant":
       return options.instant ? options.instant(value.ms) : value.ms;
+    case "tagged":
+      return value.text;
     case "key":
       return value.key;
     case "pattern":
@@ -180,6 +182,7 @@ const WRITTEN_ALONE: ReadonlySet<Value["kind"]> = new Set([
   "null",
   "quantity",
   "instant",
+  "tagged",
   "formula",
 ]);
 

@@ -30,7 +30,7 @@ test("an annotation outlives an edit of its field's value, and an edit that give
   }
 });
 
-test("the hint to write `=` is offered where the chain's own literals conflict, and never for a value a name, a call, a ternary or an arm hands over", () => {
+test("the hint to write `=` is offered where the chain's own literals conflict, and never for a value a name, a call, a ternary, an arm or another entry of its literal hands over", () => {
   const message = (...sources: string[]): string => single(verify(loadMany(...sources))).message;
   assert.ok(message("x: { a: 1 } & { a: 2 }").endsWith(EDIT_HINT));
   assert.ok(message("x: { a: 1 }", "x: { a: 2 }").endsWith(EDIT_HINT));
@@ -40,6 +40,8 @@ test("the hint to write `=` is offered where the chain's own literals conflict, 
     ["f(k): { a = k }\nx: { a: 1 } & f(2)"],
     ["x: { a: 1 } & (true ? { a = 2 } : {})"],
     ["e: 2\nx: 1", "x: e"],
+    ["x: 1\nx: 2"],
+    ["x: { a: 1 }\nx: { a: 2 }"],
   ]) {
     assert.ok(!message(...sources).includes("write `=`"), sources.join(" / "));
   }

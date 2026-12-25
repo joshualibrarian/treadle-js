@@ -254,7 +254,7 @@ test("a load a budget stopped reflects no definition, contract, axis or annotati
   assert.equal(describeContracts(evaluation).size, 0);
   assert.deepEqual(describeAxes(evaluation), []);
   assert.equal(annotationsOf(evaluation, "#recipe"), undefined);
-  assert.deepEqual(evaluation.declarations, { units: {}, facets: {}, axes: [], contracts: {} });
+  assert.deepEqual(evaluation.declarations, { units: {}, facets: {}, axes: [], contracts: {}, tags: {} });
 });
 
 test("the device's contract is among the contracts, with every field a host answers", () => {
@@ -311,6 +311,39 @@ test("a union holds by its path each definition it is written with whose arms it
     arms("#spelt").arms.map((arm) => arm.kind),
     ["literal", "literal", "literal"],
     "arms written anew are not a definition's",
+  );
+});
+
+test("a union holds by its path a definition another fragment meets, as one it is written with", () => {
+  const evaluation = assertClean(
+    loadOf(
+      [
+        [
+          "schema",
+          '#target: (#least | #best)\n#least: ~duration & 0s..\n#best: "best"\n#span: ~duration\n#within: (#span | #best)',
+        ],
+        ["locale/en", '#least: { @name: { full: "At least" } }'],
+        ["more", "#span: 0s.."],
+      ],
+      { standardLibrary: true },
+    ),
+  );
+  const arms = (path: string) => ofKind(definitionAt(describeDefinitions(evaluation), path).type, "union").arms;
+  assert.deepEqual(
+    arms("#target"),
+    [
+      { kind: "reference", path: "#least" },
+      { kind: "reference", path: "#best" },
+    ],
+    "annotated in a locale",
+  );
+  assert.deepEqual(
+    arms("#within"),
+    [
+      { kind: "reference", path: "#span" },
+      { kind: "reference", path: "#best" },
+    ],
+    "narrowed in another fragment",
   );
 });
 

@@ -114,8 +114,11 @@ const OTHER_SPACES: ReadonlySet<string> = new Set([
 /** Whitespace, a line end, or one of the other space characters (SPEC §2.1). */
 export const isSpaceOrLineEnd = (character: string): boolean =>
   WHITESPACE.has(character) || character === "\n" || OTHER_SPACES.has(character);
-/** The ASCII a name holds: letters, digits, and the punctuation the grammar does not use. */
-const ASCII_NAME_CHARACTER = /[A-Za-z0-9_'\\;]/;
+/** Whether a name holds each ASCII character, by its code: letters, digits, and the punctuation the grammar does not use. */
+const ASCII_NAME_CHARACTERS = new Uint8Array(0x80);
+for (const character of "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_'\\;") {
+  ASCII_NAME_CHARACTERS[character.charCodeAt(0)] = 1;
+}
 
 const inRanges = (codePoint: number, ranges: readonly CodePointRange[]): boolean =>
   ranges.some(([low, high]) => codePoint >= low && codePoint <= high);
@@ -126,7 +129,7 @@ const isNoncharacter = (codePoint: number): boolean => (codePoint & 0xfffe) === 
 function isNameCharacter(character: string): boolean {
   const codePoint = character.codePointAt(0);
   if (codePoint === undefined) return false;
-  if (codePoint < 0x80) return ASCII_NAME_CHARACTER.test(character);
+  if (codePoint < 0x80) return ASCII_NAME_CHARACTERS[codePoint] === 1;
   return !(
     TREADLES_OWN.has(character) ||
     isSpaceOrLineEnd(character) ||

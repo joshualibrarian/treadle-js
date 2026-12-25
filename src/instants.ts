@@ -1,5 +1,5 @@
 import { grouped, quoted, taggedText } from "./message-text.ts";
-import { madeByTreadle, type ValueOf } from "./value.ts";
+import type { ValueOf } from "./value.ts";
 
 const INSTANT_SYNTAX =
   /^(?<year>\d{4}|[+-]\d{6})-(?<month>\d{2})-(?<day>\d{2})T(?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2})(?:\.(?<fraction>\d+))?(?:Z|(?<sign>[+-])(?<offsetHours>\d{2}):(?<offsetMinutes>\d{2}))$/;
@@ -76,7 +76,7 @@ export const holdsInstant = (ms: number | bigint): boolean =>
 
 /** An instant, from its POSIX milliseconds, which its maker holds within treadle's instants. */
 export function instantValue(ms: number): ValueOf<"instant"> {
-  return madeByTreadle({ kind: "instant", ms });
+  return { kind: "instant", ms };
 }
 
 /** An instant as SPEC §8.3 writes it, in UTC: its fraction only where it has one, a year past four digits signed. */

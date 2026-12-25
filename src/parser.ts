@@ -116,6 +116,20 @@ interface EntryList {
 type NamedHead = Pick<Field, "kind" | "name" | "definition" | "annotation" | "keySpan">;
 
 /** A field's key and its sigils, before its value. */
+/** A path's last key, the rest of its entry to read, and the whole path as written. */
+interface PathEnd {
+  readonly key: NamedHead;
+  readonly start: Span;
+  readonly written: string;
+}
+
+/** Why a key after a dot names no field. */
+interface KeyFault {
+  readonly code: ErrorCode;
+  readonly message: string;
+  readonly at: Span;
+}
+
 type FieldHead = NamedHead | Pick<ComputedField, "kind" | "key" | "keySpan">;
 
 /** How `parse` reads a fragment. */
@@ -151,6 +165,8 @@ class Parser {
   private readonly cursor: TokenCursor;
   /** Why reading unwinds: an entry failed, and the rest of it is not read, or the text nests past the depth budget (SPEC §11, §12.2). */
   private unwindingFor?: "failure" | "depth";
+  /** The fields a path's keys before its last write, its nesting (SPEC §2.3). */
+  private readonly pathNestings = new WeakSet<Entry>();
 
   private readonly source: string;
 
@@ -474,7 +490,7 @@ class Parser {
       : this.ifAhead()
         ? this.ifEntry(container)
         : this.entry(closers, container);
-    const entry = read && docs !== undefined ? { ...read, docs } : read;
+    const entry = read && docs !== undefined ? this.documented(read, docs) : read;
     if (!entry) {
       // An entry that binds nothing, a comprehension's variable named twice, still owns the text after it.
       if (!this.atEntryEnd(closers) && !this.unwinding && !this.entryErrors.stopped) {
@@ -794,7 +810,7 @@ class Parser {
     const literal = this.cursor.at("!") ? this.cursor.peek(1) : this.cursor.peek();
     const tag = literal.kind === "tagged" ? literal.tag : undefined;
     if (tag !== "pattern") {
-      const tested = tag === "instant" ? "an instant" : `a ${quoted(tag ?? "")} literal`;
+      const tested = tag === "instant" ? "an instant" : tag === "color" ? "a colour" : `a ${quoted(tag ?? "")} literal`;
       this.error("syntax", `${tested} cannot test a key — write ${quoted("pattern`…`: T")} or ${quoted("_: T")}`);
       return null;
     }
@@ -877,12 +893,17 @@ class Parser {
     };
   }
 
-  private field(closers: TokenKind[], container: Container): Field | ComputedField | null {
-    const start = this.spanOf(this.cursor.peek());
-    const form = this.fieldFormAhead();
-    if (this.misplaced(form, container)) return form === "function" ? this.misplacedFunction(start) : null;
-    const head = this.fieldHead(closers, start);
-    if (!head || "value" in head) return head;
+  /** A field; or, where `end` is a path's last key, the field it names. */
+  private field(closers: TokenKind[], container: Container, end?: PathEnd): Field | ComputedField | null {
+    const start = end?.start ?? this.spanOf(this.cursor.peek());
+    let head: FieldHead;
+    if (end) head = end.key;
+    else {
+      const read = this.fieldKey(closers, container, start);
+      if (!read || "value" in read) return read;
+      if (read.kind === "field" && this.cursor.at(".")) return this.pathField(read, start, closers, container);
+      head = read;
+    }
     const named = head.kind === "field" ? head : undefined;
     if (named?.definition && (this.cursor.at("?") || this.cursor.at("="))) {
       return this.malformedField(head, start, this.neverMarked("a definition", `#${named.name}`));
@@ -892,14 +913,14 @@ class Parser {
       const mark = this.spanOf(this.cursor.next());
       optional = true;
       if (this.cursor.at("=")) {
-        const key = keyWritten(head);
+        const key = end?.written ?? keyWritten(head);
         return this.malformedField(
           head,
           start,
           `\`?\` and \`=\` together — write ${quoted(`${key}?:`)} for an optional field, or ${quoted(`${key} =`)} for an edit`,
         );
       }
-      if (!this.cursor.at(":")) return this.misspelt(head, start, closers, mark);
+      if (!this.cursor.at(":")) return this.misspelt(head, start, closers, end?.written, mark);
     }
     if (this.cursor.at("=")) {
       this.cursor.next();
@@ -915,14 +936,100 @@ class Parser {
       );
     }
     if (this.cursor.at("(") && named && !named.definition) {
-      const { value, edit } = this.functionField(closers, named.name, start);
+      const { value, edit } = this.functionField(closers, named.name, named.keySpan);
       return { ...named, ...(edit ? { edit } : {}), value, span: this.spanFrom(start) };
     }
-    if (!this.cursor.at(":")) return this.misspelt(head, start, closers);
+    if (!this.cursor.at(":")) return this.misspelt(head, start, closers, end?.written);
     this.cursor.next();
     const value = this.expression(0);
     if (value.kind === "error") this.skipToEntryEnd(closers);
     return { ...head, ...(optional ? { optional } : {}), value, span: this.spanFrom(start) };
+  }
+
+  /** A field's key, where its container holds its form. */
+  private fieldKey(closers: TokenKind[], container: Container, start: Span): FieldHead | Field | ComputedField | null {
+    const form = this.fieldFormAhead();
+    if (this.misplaced(form, container)) return form === "function" ? this.misplacedFunction(start) : null;
+    return this.fieldHead(closers, start);
+  }
+
+  /** `a.b.c: v`, its nesting written out, `a: { b: { c: v } }`, the rest of the entry its last key's; where a key after a dot is no field's name, the keys before it write their field ⊥ (SPEC §2.3). */
+  private pathField(head: NamedHead, start: Span, closers: TokenKind[], container: Container): Field | null {
+    const keys = [head];
+    let fault: KeyFault | undefined;
+    while (!fault && this.cursor.at(".")) {
+      const key = this.keyAfterDot(keys);
+      if ("name" in key) keys.push(key);
+      else fault = key;
+    }
+    const last = keys.pop()!;
+    const written = [...keys, last].map(keyWritten).join(".");
+    return this.deeperBy(
+      keys.length,
+      () => {
+        const inner = fault
+          ? this.faulted(fault, last, start, closers)
+          : (this.field(closers, container, { key: last, start, written }) as Field | null);
+        return inner && this.writtenOut(keys, inner, start);
+      },
+      () => null,
+    );
+  }
+
+  /** The field `last` names, malformed by `fault` in its path (SPEC §2.3, §12.2). */
+  private faulted(fault: KeyFault, last: NamedHead, start: Span, closers: TokenKind[]): Field {
+    this.error(fault.code, fault.message, fault.at);
+    this.skipToEntryEnd(closers);
+    return this.malformed(last, start);
+  }
+
+  /** The key after the `.` ahead, a field's name, after `keys`; or why there is none (SPEC §2.3). */
+  private keyAfterDot(keys: readonly NamedHead[]): NamedHead | KeyFault {
+    const dot = this.spanOf(this.cursor.next());
+    const token = this.cursor.peek();
+    const keySpan = this.spanOf(token);
+    const field = { kind: "field" as const, definition: false, annotation: false, keySpan };
+    if (token.kind === "name") {
+      this.cursor.next();
+      const reserved = this.reservedKey(token.text, field);
+      return reserved === undefined
+        ? { ...field, name: token.text }
+        : { code: "reserved-name", message: reserved, at: keySpan };
+    }
+    if (token.kind === "string" && !token.segments) {
+      this.cursor.next();
+      return { ...field, name: foldName(token.text) };
+    }
+    if (token.kind === "string") {
+      const nested = `${keys.map(keyWritten).join(".")}: { (${writtenText(this.written(token))}): … }`;
+      return {
+        code: "syntax",
+        message: `a quoted key does not interpolate — write it nested and computed: ${quoted(nested)}`,
+        at: keySpan,
+      };
+    }
+    if (token.kind === "multilineString") {
+      return { code: "syntax", message: 'a multiline string is no key — write the key in `"…"`', at: keySpan };
+    }
+    return { code: "syntax", message: "a `.` in a key is followed by a field's name", at: dot };
+  }
+
+  /** `inner`, written after `keys`: the nesting they name, `a: { b: { … } }` (SPEC §2.3). */
+  private writtenOut(keys: readonly NamedHead[], inner: Field, start: Span): Field {
+    const span = this.spanFrom(start);
+    return keys.reduceRight<Field>((field, key) => {
+      const outer: Field = { ...key, value: { kind: "struct", entries: [field], span }, span };
+      this.pathNestings.add(outer);
+      return outer;
+    }, inner);
+  }
+
+  /** `entry` with its doc comment, which a path gives its last key's field (SPEC §2.3). */
+  private documented(entry: Entry, docs: readonly string[]): Entry {
+    if (!this.pathNestings.has(entry)) return { ...entry, docs };
+    const field = entry as Field;
+    const struct = field.value as ExprOf<"struct">;
+    return { ...field, value: { ...struct, entries: [this.documented(struct.entries[0]!, docs)] } };
   }
 
   /** A field's sigils and key — or, where they are wrong, the field malformed, or null. */
@@ -962,9 +1069,7 @@ class Parser {
         this.skipToEntryEnd(closers);
         return null;
       }
-      const keySpan = this.spanOf(nameToken);
-      if (this.cursor.at(".")) return this.dottedPath({ ...sigils, name, keySpan }, start);
-      return { ...sigils, name, keySpan };
+      return { ...sigils, name, keySpan: this.spanOf(nameToken) };
     }
     if (this.cursor.at("string") || this.cursor.at("multilineString")) return this.quotedKey(sigils, start);
     if (this.cursor.at("(")) return this.computedKey();
@@ -991,8 +1096,7 @@ class Parser {
       return null;
     }
     this.cursor.next();
-    const head = { ...sigils, name: foldName(token.text), keySpan: this.spanOf(token) };
-    return this.cursor.at(".") ? this.dottedPath(head, start) : head;
+    return { ...sigils, name: foldName(token.text), keySpan: this.spanOf(token) };
   }
 
   /** `(k)`, a key computed. */
@@ -1047,33 +1151,15 @@ class Parser {
     return true;
   }
 
-  /** `a.b.c: v`, refused, with the nesting meant written out where a name follows the dot, and the `:`, `?:` or `=` the author wrote kept. */
-  private dottedPath(head: NamedHead, start: Span): Field | null {
-    const dot = this.spanOf(this.cursor.peek());
-    const path = [keyWritten(head)];
-    for (let key = this.keyAfterDot(); this.cursor.at(".") && key !== undefined; key = this.keyAfterDot()) {
-      path.push(keyText(key));
-      this.cursor.next();
-      this.cursor.next();
-    }
-    if (path.length === 1) return this.malformedField(head, start, "a key is one name", { at: dot });
-    const separator = this.cursor.at("=") ? " =" : this.cursor.at("?") ? "?:" : ":";
-    const nested = path
-      .slice(0, -1)
-      .reduceRight((inner, name) => `${name}: { ${inner} }`, `${path.at(-1)!}${separator} …`);
-    return this.malformedField(head, start, `a key is one name — write it nested: ${quoted(nested)}`, { at: dot });
-  }
-
-  /** The key the token after a `.` names: an identifier, or a quoted name that does not interpolate. */
-  private keyAfterDot(): string | undefined {
-    const token = this.cursor.peek(1);
-    if (token.kind === "name") return token.text;
-    return token.kind === "string" && !token.segments ? foldName(token.text) : undefined;
-  }
-
   /** A key not followed by its `:`; `optionalMark` is the `?` written after it, if any. */
-  private misspelt(head: FieldHead, start: Span, closers: TokenKind[], optionalMark?: Span): Field | null {
-    const key = `${keyWritten(head)}${optionalMark ? "?" : ""}`;
+  private misspelt(
+    head: FieldHead,
+    start: Span,
+    closers: TokenKind[],
+    written = keyWritten(head),
+    optionalMark?: Span,
+  ): Field | null {
+    const key = `${written}${optionalMark ? "?" : ""}`;
     if (this.atEntryEnd(closers)) {
       const value = optionalMark ? "<shape>" : "<value>";
       const message = `${quoted(key)} needs ${optionalMark ? "a shape" : "a value"} — write ${quoted(`${key}: ${value}`)}`;
@@ -1158,6 +1244,11 @@ class Parser {
     } finally {
       this.depth--;
     }
+  }
+
+  /** What `read` reads `levels` deeper; `fallback` where reading unwinds, or a level is past the depth budget (SPEC §11). */
+  private deeperBy<T>(levels: number, read: () => T, fallback: () => T): T {
+    return levels === 0 ? read() : this.deeper(() => this.deeperBy(levels - 1, read, fallback), fallback);
   }
 
   private enterLevel(): boolean {

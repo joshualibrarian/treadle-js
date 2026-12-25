@@ -1,8 +1,10 @@
 import {
   answers,
+  answersAsBuilt,
   asData,
   awaitsAnswer,
   heldByClaim,
+  holdsBottom,
   isGiven,
   type Saying,
   suppliesItself,
@@ -28,7 +30,7 @@ import { foldName } from "./characters.ts";
 import { getOrCreate, ownEntry } from "./collections.ts";
 import { Comprehensions } from "./comprehensions.ts";
 import { Containment } from "./containment.ts";
-import { type ContractCheck, type Declarations, type DeclarationTable, declarationTableOf } from "./declarations.ts";
+import { type ContractCheck, type DeclarationTable, declarationTableOf } from "./declarations.ts";
 import { disjunctionOf } from "./defaults.ts";
 import {
   type ErrorCode,
@@ -91,6 +93,7 @@ import { unitText } from "./unit-text.ts";
 import { dimensionOf, dimensionsMessage, measureDimension, sameDimension, unknownUnitMessage } from "./units.ts";
 import {
   BOTTOM,
+  defaultsOf,
   inRole,
   isClaim,
   isConstraint,
@@ -100,6 +103,8 @@ import {
   isTop,
   type KeyedValue,
   listDefinedAs,
+  type Role,
+  readAs,
   roleOf,
   type ShapeMark,
   type Syntax,
@@ -118,6 +123,7 @@ const PLACED_KINDS: ReadonlySet<Value["kind"]> = new Set([
   "boolean",
   "null",
   "instant",
+  "tagged",
   "pattern",
   "type",
   "range",
@@ -125,6 +131,9 @@ const PLACED_KINDS: ReadonlySet<Value["kind"]> = new Set([
   "conjunction",
   "formula",
 ]);
+
+/** Each definition's value as a reference reads it, with the value it was made from: one reading, whichever load reads it. */
+const DEFINITION_READINGS = new WeakMap<Binding, { of: Value; reference: Value }>();
 
 const lookupCycle = (key: string): string => {
   const named = quoted(key);
@@ -196,7 +205,8 @@ export interface LoadText {
 }
 
 export interface EvaluatorOptions {
-  declarations?: Partial<Declarations>;
+  /** What the load declares: the table its load fills in, or a load's own, which a run or a host's meet reads as it is. */
+  declarations?: DeclarationTable;
   budget?: Budget;
   text?: LoadText;
   /** Names a bundle binds that a unit's size may not read: its claims, its oracles and the host's constants (SPEC §6.2). */
@@ -213,12 +223,17 @@ export interface EvaluatorOptions {
   errors?: Errors;
 }
 
-/** A base as a load built over it holds it: which root bindings are the base's, what the base read whole, and its
- *  fragments' names, the first of the load's, so what the base's text says is the load's own. */
+/** A base as a load built over it holds it: which root bindings are the base's, what the base, or a base under it, read
+ *  whole, whether text is the base's, whose fragments are the first of the load's, so what it says is the load's own,
+ *  its fields by their paths, and the shapes each composition it made holds. */
 export interface BaseHeld {
   owns(binding: Binding): boolean;
   readWhole(value: Value): boolean;
-  fragmentNames: readonly (string | undefined)[];
+  writes(fragmentNames: readonly (string | undefined)[]): boolean;
+  /** The base's field at `path`, in a container of `role`. */
+  fieldAt(path: Path, role: Role): Binding | undefined;
+  /** The fields of the shapes a composition the base made holds, by its fields. */
+  shapesHeldBy(fields: ReadonlyMap<string, Binding>): readonly ReadonlyMap<string, Binding>[] | undefined;
 }
 
 /** Whether `expression` selects from a value it writes, `{ … }.name` or `(#d & { … }).name`, landing where it is read. */
@@ -293,8 +308,6 @@ export class Evaluator {
   private depth = 0;
   /** The bodies of the functions being applied: a function is its declaration, wherever it is read (SPEC §7.1). */
   private readonly bodiesApplying = new Set<Expr>();
-  /** Each definition's value as a reference reads it, with the value it was made from. */
-  private readonly definitionReferences = new WeakMap<Binding, { of: Value; reference: Value }>();
   private readonly unknownNames = new WeakMap<Expr, string>();
   /** The errors that refuse a read a contract does not name, which a call's body is judged by at load. */
   private readonly unnamedReads = new WeakSet<TreadleError>();
@@ -307,7 +320,7 @@ export class Evaluator {
   private readonly taken = new Taken();
 
   constructor(options: EvaluatorOptions = {}) {
-    this.declarations = declarationTableOf(options.declarations ?? {});
+    this.declarations = options.declarations ?? declarationTableOf({});
     this.budget = options.budget ?? new Budget();
     this.fragmentNames = options.text?.fragmentNames ?? [];
     this.fragmentSources = options.text?.sources ?? [];
@@ -451,7 +464,7 @@ export class Evaluator {
   /** Whether the text being read is another load's, whose value the host handed over (SPEC §12.6): a base's is this load's. */
   private get readingAnotherLoad(): boolean {
     const { fragmentNames } = this.context;
-    return fragmentNames !== this.fragmentNames && fragmentNames !== this.base?.fragmentNames;
+    return fragmentNames !== this.fragmentNames && this.base?.writes(fragmentNames) !== true;
   }
 
   /** What is being read: where its text is written, and the field it is read for. */
@@ -693,7 +706,7 @@ export class Evaluator {
     const value = this.formulas.read(this.containment.readPast(read), { via: key }, reference.span);
     if (this.formulas.waits(value)) return value;
     const container = frame && (frame.place?.read() ?? this.settling.claimOf(visibleFields(frame)));
-    return this.leavesMissing(container, key, value, scope) ? BOTTOM : value;
+    return this.fieldRead(container, key, value, scope);
   }
 
   /** `field`, found at `key` in `frame`, a claim's container an edit replaced, as the claim's own text reads it: in the replacement; where that is no container, the claim read by itself, a name only a shape gives ⊥ with nothing said; none where no edit replaced it, or where a shape's text reads it, which reads the claim it lands in (SPEC §9, §12.2). */
@@ -749,20 +762,33 @@ export class Evaluator {
     return field && this.referenceTo(field, name, span);
   }
 
-  /** `field`, the definition `name` names, read at `span` as `#name` reads it: its shape with the definition as its provenance (SPEC §4.4, §4.5). */
+  /** `field`, the definition `name` names, read at `span` as `#name` reads it: its shape, a value of its own with the definition as its provenance, so an alias's reading is not its target's (SPEC §4.4, §4.5, §12.3). */
   referenceTo(field: Binding, name: string, span: Span): Value {
     const value = this.formulas.read(this.thunks.force(field), { via: name }, span);
     if (field.definition && value.kind === "list") listDefinedAs(value, name);
-    if (this.formulas.waits(value) || !isDefinition(field) || !(isKeyed(value) || isTop(value))) return value;
-    const known = this.definitionReferences.get(field);
+    if (this.formulas.waits(value) || !isDefinition(field)) return value;
+    if (!isTop(value) && value.at === undefined && PLACED_KINDS.has(value.kind)) {
+      return this.placedRead(value, field, span);
+    }
+    const known = DEFINITION_READINGS.get(field);
     if (known?.of === value) return known.reference;
     const declares = value.kind === "type" && field.declares?.kind === "struct" ? field.declares : undefined;
-    const reference: Value =
-      value.kind === "type"
+    const reference = readAs(
+      isTop(value)
         ? { kind: "type", name: "top", provenance: [field], ...(declares ? { declares } : {}) }
-        : named(value, field);
-    this.definitionReferences.set(field, { of: value, reference });
+        : isKeyed(value)
+          ? named(value, field)
+          : ({ ...value } as Value),
+      field,
+    );
+    if (reference.kind === "list") listDefinedAs(reference, name);
+    DEFINITION_READINGS.set(field, { of: value, reference });
     return reference;
+  }
+
+  /** A definition's value with no place of its own, placed where a reference reads it as any value written there is, and that definition, as its provenance (SPEC §4.5): met from more than one entry, it is no value any one of them wrote. */
+  private placedRead(value: Value, definition: Definition, span: Span): Value {
+    return readAs({ ...value, at: this.placed(span) } as Value, definition);
   }
 
   /** The run's answer an oracle's name reads, if a run answers it. */
@@ -791,7 +817,8 @@ export class Evaluator {
 
   /** Whether a claim's arms agree on its data, which leaves nothing to choose (SPEC §3.4). */
   agreeOnData(arms: readonly Value[]): boolean {
-    const data = disjunctionOf(arms.map((arm) => ({ value: asData(arm) })));
+    const read = this.atRun ? (formula: ValueOf<"formula">) => this.formulas.valueAtRun(formula) : undefined;
+    const data = disjunctionOf(arms.map((arm) => ({ value: asData(arm, read) })));
     return this.meets.mergedAgain(data).kind !== "disjunction";
   }
 
@@ -799,6 +826,22 @@ export class Evaluator {
   private foundInClaim(scope: Scope, key: string, field: Binding): boolean {
     const container = frameHolding(scope, key, field)?.place?.read();
     return isKeyed(container) && container.role === "claim";
+  }
+
+  /** `value`, the field `key` of `container` as a read takes it: a claim's choice its arms leave nothing to choose in is the
+   *  first of them, as the load settles it; ⊥ where the claim leaves the field missing (SPEC §3.4, §3.5). */
+  private fieldRead(container: Value | undefined, key: string, value: Value, scope: Scope): Value {
+    const read = this.chosenAsRead(value);
+    return this.leavesMissing(container, key, read, scope) ? BOTTOM : read;
+  }
+
+  /** `value`, or where it is a disjunction with no default whose arms are claims, built whole and answering every demand,
+   *  that agree on their data, the first of them (SPEC §3.4). */
+  private chosenAsRead(value: Value): Value {
+    if (value.kind !== "disjunction" || defaultsOf(value).length || holdsBottom(value)) return value;
+    const arms = value.arms.map((arm) => arm.value);
+    if (!arms.every((arm) => isClaim(arm) && answersAsBuilt(arm))) return value;
+    return this.agreeOnData(arms) ? arms[0]! : value;
   }
 
   /** Whether `value`, read outside a shape, is the field `key` the claim `container` leaves missing (SPEC §3.5). */
@@ -1041,7 +1084,7 @@ export class Evaluator {
     );
     // A field read whole is the formula it holds, one value however often and however it is read (SPEC §10.4).
     if (this.formulas.waits(value)) return value;
-    return this.leavesMissing(base, key, value, scope) ? BOTTOM : value;
+    return this.fieldRead(base, key, value, scope);
   }
 
   /** The field `key` of `container` as every reader reads it; none where its shapes refuse it, said where it is written, or a ring holds what it holds (SPEC §3.2, §3.3, §12.2). */
@@ -1307,6 +1350,7 @@ const unreadableBy = (part: Value, index: Value): string =>
 /** Whether a value a contract asks for may be a function at a run. */
 function mayBeFunction(shape: Value): boolean {
   if (shape.kind === "function" || isOpen(shape)) return true;
+  if (shape.kind === "type") return shape.name === "function";
   if (shape.kind === "disjunction") return shape.arms.some(({ value }) => mayBeFunction(value));
   return shape.kind === "conjunction" && shape.parts.every(mayBeFunction);
 }
@@ -1328,7 +1372,6 @@ const notNamedByContract = (check: ContractCheck, key: string | number): string 
 /** A definition's shape as a reference reads it: with the definition as its provenance and what it declares of annotations, none of their values (SPEC §4.4, §4.5). */
 function named(definition: KeyedValue, field: Definition): Value {
   const { annotations, ...shape } = definition;
-  if (shape.kind !== "struct" && !annotations) return definition;
   return shape.kind === "struct" ? { ...shape, provenance: [field] } : shape;
 }
 

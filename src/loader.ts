@@ -1,18 +1,18 @@
 import { type ContractEntry, type Document, type Entry, isAnnotationEntry, isDirective, isPlainField } from "./ast.ts";
-import { duplicateFieldMessage } from "./binder.ts";
 import { Budget, type Budgets } from "./budgets.ts";
 import { defineOwnField, ownEntry } from "./collections.ts";
-import type { Declarations } from "./declarations.ts";
+import { type Declarations, declarationTableOf } from "./declarations.ts";
 import { DEVICE, deviceAtLoad } from "./device.ts";
 import { Errors } from "./errors.ts";
 import { type BaseHeld, Evaluator, type LoadText } from "./evaluator.ts";
 import { exportSize } from "./export.ts";
-import { FacetSelector, wrapAnnotations, wrapClaims } from "./facets.ts";
-import { type Binding, declarationStep, unreadCopy, type WrittenOperand } from "./fields.ts";
+import { FacetSelector, stamped, wrapAnnotations, wrapClaims } from "./facets.ts";
+import { type Binding, declarationStep, fixesPlace, unreadCopy, type WrittenOperand } from "./fields.ts";
 import { writtenText } from "./function-paths.ts";
 import { contractCheckFor } from "./host-check.ts";
 import { nestedTooDeep, withinHostStack } from "./host-stack.ts";
 import { handedOver, hostAnswerBinding, oracleStep } from "./import.ts";
+import { hostTagTypes } from "./names.ts";
 import { type FragmentEntries, Place, WrittenContainer } from "./place.ts";
 import { LoadMemory } from "./run-memory.ts";
 import { relocated, type Scope } from "./scope.ts";
@@ -44,7 +44,16 @@ export interface BundleOptions {
   loadMemory?: LoadMemory;
   /** The load this one is built over: its fragments are the first of `documents`. */
   base?: BaseRead;
+  /** The base's root names this load reads again from the base's fragments, each by `rootKey`. */
+  rereads?: ReadonlySet<string>;
 }
+
+/** A root name, its namespace marked: `#name` for a definition, `.name` for a field. */
+export const rootKey = (name: string, definition: boolean): string => (definition ? "#" : ".") + name;
+
+/** Whether `entry` writes a root name of `rereads`, by its own key. */
+const rereading = (entry: Entry, rereads: ReadonlySet<string>): boolean =>
+  entry.kind === "field" && !entry.annotation && rereads.has(rootKey(entry.name, entry.definition));
 
 /** A base as a load over it reads it: its root, read whole and judged; how many of the documents are its; which root
  *  bindings are its and what it read whole; and its root's claims as written. */
@@ -67,7 +76,7 @@ export interface BundleEvaluation {
   text: LoadText;
   /** What read the bundle, which a host's meet reads in (SPEC §12.6). */
   evaluator: Evaluator;
-  /** The root's claims as their fragments write them, which a load built over this one holds as written. */
+  /** The root's claims as their fragments write them, a base's among them, which a load built over this one holds as written. */
   written: FragmentEntries[];
   /** Verifies the load, once: what only reports, read whole (SPEC §12.2). */
   verify(): void;
@@ -95,12 +104,21 @@ export function evaluateFragments(
   const namesOutsideSizes = new Set(
     documents.flatMap((d) => d.entries.flatMap((e) => (isPlainField(e) ? [e.name] : []))),
   );
-  const { base } = options;
-  // A base's root bindings are this root's, as they are.
-  const scope: Scope = { fields: new Map(base?.root.fields), definitions: new Map(base?.root.definitions) };
+  const { base, rereads = NO_REREADS } = options;
+  const declarations = base
+    ? declarationTableOf(base.declarations, { ofBase: true })
+    : declarationTableOf(options.declarations ?? {});
+  // A base's root bindings are this root's, as they are, but those it reads again.
+  const scope: Scope = {
+    fields: new Map(base?.root.fields),
+    definitions: new Map(base?.root.definitions),
+    parent: hostTagTypes(declarations.tags),
+  };
+  const baseOrder = { fields: [...scope.fields.keys()], definitions: [...scope.definitions!.keys()] };
+  for (const key of rereads) (key[0] === "#" ? scope.definitions! : scope.fields).delete(key.slice(1));
   const bundle: StructValue = { kind: "struct", fields: scope.fields, definitions: scope.definitions, role: "claim" };
   const evaluator = new Evaluator({
-    declarations: options.declarations ?? {},
+    declarations,
     budget,
     text,
     namesOutsideSizes,
@@ -118,6 +136,8 @@ export function evaluateFragments(
         constants: options.constants ?? {},
         imported: options.imported ?? [],
         base,
+        rereads,
+        baseOrder,
         written: (claims) => {
           written = claims;
         },
@@ -140,7 +160,6 @@ export function evaluateFragments(
   // What a host's reflection or meet says after the load is not the load's (SPEC §12.2, §12.6).
   evaluator.errors = new Errors({ errors: registry });
   let verified = false;
-  const { declarations } = evaluator;
   return {
     get root() {
       return root && !budget.exhausted ? root : BOTTOM;
@@ -179,6 +198,8 @@ function readBundle(
     constants: given,
     imported,
     base,
+    rereads,
+    baseOrder,
     written,
   }: {
     scope: Scope;
@@ -186,12 +207,21 @@ function readBundle(
     constants: Record<string, unknown>;
     imported: readonly boolean[];
     base: BaseRead | undefined;
+    rereads: ReadonlySet<string>;
+    baseOrder: { fields: readonly string[]; definitions: readonly string[] };
     written: (claims: FragmentEntries[]) => void;
   },
 ): { root: StructValue; parts: Parts } {
-  // A base's fragments are bound, read and judged already: what follows reads this load's own.
+  // A base's fragments are bound, read and judged already: what follows reads this load's own, and what it reads again.
   const first = base?.fragments ?? 0;
-  const own = documents.map((document, index) => (index < first ? { ...document, entries: [] } : document));
+  const again = (entry: Entry): boolean => rereading(entry, rereads);
+  const own = documents.map((document, index) =>
+    index < first ? { ...document, entries: rereads.size ? document.entries.filter(again) : [] } : document,
+  );
+  const baseWritten = (base?.written ?? []).map(({ entries, fragmentIndex }) => ({
+    entries: rereads.size ? entries.filter((entry) => !again(entry)) : entries,
+    fragmentIndex,
+  }));
   const { declarations } = evaluator;
   const place = new Place(() => bundle);
   scope.place = place;
@@ -208,6 +238,7 @@ function readBundle(
 
   const constants = bindConstants(given, evaluator.loadMemory.constants);
   bindDefinitions(evaluator, own, scope, place);
+  if (base && rereads.size) inBaseOrder(scope.definitions!, base.root.definitions!, baseOrder.definitions);
   evaluator.axes.declareAll(
     own.flatMap((document, fragmentIndex) =>
       document.entries.flatMap((entry) =>
@@ -216,20 +247,18 @@ function readBundle(
     ),
     definitionsApart(scope),
   );
-  const libraryContracts = declareContracts(evaluator, own, scope, constants);
-
+  // A faceted fragment's definitions are stamped before a contract reads them (SPEC §6.3, §10.3).
   const { claims, annotations, faceted } = rootEntries(evaluator, own, fragmentNames, scope, imported);
+  const libraryContracts = declareContracts(evaluator, own, scope, constants);
   evaluator.refuseCallCycles(faceted);
-  written(claimsWritten(claims));
-  place.written = new WrittenContainer(
-    [...definitionsWritten, ...(base?.written ?? []), ...claimsWritten(claims)],
-    reading,
-  );
+  written([...baseWritten, ...claimsWritten(claims)]);
+  place.written = new WrittenContainer([...definitionsWritten, ...baseWritten, ...claimsWritten(claims)], reading);
   evaluator.binder.bindRoot(
     scope.fields,
     claims.map(({ entry, fragmentIndex }) => ({ entry, scope, fragmentIndex })),
     place,
   );
+  if (base && rereads.size) inBaseOrder(scope.fields, base.root.fields, baseOrder.fields);
   const root = rootValue(scope, evaluator.binder.rootAnnotations(annotations, scope));
 
   const parts = base ? ownPart(root, base, declarations) : partsOf(root, declarations, libraryContracts);
@@ -248,6 +277,26 @@ function readBundle(
     }
   }
   return { root, parts };
+}
+
+const NO_REREADS: ReadonlySet<string> = new Set();
+
+/** `bindings` with the base's names in the base's places, `order`: a name read again keeps its place but where the base's
+ *  entries fixed none and this load's fix one, as the entry that fixes it places it (SPEC §3.7); the rest in their order. */
+function inBaseOrder(
+  bindings: Map<string, Binding>,
+  based: ReadonlyMap<string, Binding>,
+  order: readonly string[],
+): void {
+  const all = new Map(bindings);
+  bindings.clear();
+  for (const key of order) {
+    const binding = all.get(key);
+    if (!binding || (binding !== based.get(key) && fixesPlace(binding) && !fixesPlace(based.get(key)!))) continue;
+    bindings.set(key, binding);
+    all.delete(key);
+  }
+  for (const [key, binding] of all) bindings.set(key, binding);
 }
 
 /** `bindings` with those `imported` writes moved ahead of all but the standard library's, the rest in their order. */
@@ -390,13 +439,10 @@ function bindDefinitions(evaluator: Evaluator, documents: readonly Document[], s
 }
 
 /** The definitions as a unit's size or a contract reads them, apart from the bundle's reading, reading no claim (SPEC §6.2, §10.3). */
-function definitionsApart(
-  scope: Scope,
-  reading: Pick<Scope, "fields" | "readByContract"> = { fields: new Map() },
-): Scope {
-  const { fields, readByContract } = reading;
+function definitionsApart(scope: Scope, { readByContract }: Pick<Scope, "readByContract"> = {}): Scope {
+  const fields = new Map<string, Binding>();
   const definitions = new Map<string, Binding>();
-  const container = { fields, definitions, ...(readByContract ? { readByContract } : {}) };
+  const container = { fields, definitions, parent: scope.parent, ...(readByContract ? { readByContract } : {}) };
   const apart = (s: Scope): Scope => relocated(s, scope.fields, container, { atPlace: false });
   for (const [name, binding] of scope.definitions ?? []) {
     const { place: _place, ...unplaced } = binding;
@@ -415,8 +461,8 @@ function declareContracts(
 ): Set<string> {
   const libraryOwn = new Set<string>();
   // A contract reads definitions, axes and oracles, never a claim, a definition apart from its own value (SPEC §10.3).
-  const contractScope = definitionsApart(scope, { fields: new Map(scope.fields), readByContract: true });
-  const entries = contractEntries(evaluator, documents);
+  const contractScope = definitionsApart(scope, { readByContract: true });
+  const entries = contractEntries(documents);
   const parts = namedContracts(evaluator, entries);
   const written = entries.flatMap((contract) => {
     const { entry, fragmentIndex } = contract;
@@ -483,23 +529,11 @@ function readingContract<T>(evaluator: Evaluator, { entry, fragmentIndex }: Writ
   );
 }
 
-/** Each fragment's contracts, in load order; one a fragment writes twice is a name written twice in one literal, its second not read (SPEC §2.2). */
-function contractEntries(evaluator: Evaluator, documents: readonly Document[]): WrittenContract[] {
-  return documents.flatMap((document, fragmentIndex) => {
-    const named = new Set<string>();
-    return document.entries.flatMap((entry) => {
-      if (entry.kind !== "contract") return [];
-      if (named.has(entry.name)) {
-        const message = duplicateFieldMessage(entry.name, { sigil: "$" });
-        evaluator.within({ path: [declarationStep("$", entry.name)] }, () =>
-          evaluator.fail("duplicate-name", message, evaluator.placedInFragment(entry.span, fragmentIndex)),
-        );
-        return [];
-      }
-      named.add(entry.name);
-      return [{ entry, fragmentIndex }];
-    });
-  });
+/** Each fragment's contracts, in load order, each of a name composing with the others (SPEC §2.2, §10.3). */
+function contractEntries(documents: readonly Document[]): WrittenContract[] {
+  return documents.flatMap((document, fragmentIndex) =>
+    document.entries.flatMap((entry) => (entry.kind === "contract" ? [{ entry, fragmentIndex }] : [])),
+  );
 }
 
 /** Each oracle's contracts, composed into the one its name declares; a name whose every contract is ⊥ is no oracle (SPEC §10.3). */
@@ -554,11 +588,11 @@ function rootEntries(
       const entries = document.entries.map((entry) => {
         if (isDirective(entry)) return entry;
         if (entry.kind === "field" && entry.definition) {
-          evaluator.binder.rewriteDefinition(scope, entry, wrapAnnotations(entry.value, stamps));
+          evaluator.binder.rewriteDefinition(scope, entry, stamped(entry.value, stamps, wrapAnnotations));
           return entry;
         }
         evaluator.binder.refuseShapeMarksOnClaim([entry]);
-        const wrapped = wrapClaims(entry, stamps);
+        const wrapped = stamped(entry, stamps, wrapClaims);
         if (ownAnnotation(entry, fragmentIndex))
           (isAnnotationEntry(entry) ? annotations : claims).push({ entry: wrapped, fragmentIndex });
         return wrapped;

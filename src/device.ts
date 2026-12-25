@@ -1,6 +1,5 @@
 import type { Binding } from "./fields.ts";
-import { hostAnswerBinding, hostValue } from "./import.ts";
-import { instantValue } from "./instants.ts";
+import { hostAnswerBinding, hostValue, instant } from "./import.ts";
 import type { Scope } from "./scope.ts";
 import { madeByTreadle, type Value } from "./value.ts";
 
@@ -44,7 +43,7 @@ export function deviceAtRun(host: unknown): Value {
   return laidOver(host === undefined ? undefined : hostValue(host), (fields, scope) => {
     fields.set(
       "now",
-      hostAnswerBinding("now", () => instantValue(Date.now()), scope),
+      hostAnswerBinding("now", () => instant(Date.now()), scope),
     );
   });
 }
@@ -55,7 +54,7 @@ function laidOver(
   given: Value | undefined,
   answer: (fields: Map<string, Binding>, scope: Scope, given: Map<string, Binding>) => void,
 ): Value {
-  if (given && given.kind !== "struct") return given;
+  if (given && given.kind !== "struct") return madeByTreadle(given);
   const fields = new Map<string, Binding>();
   const scope: Scope = { fields };
   const hostFields = new Map(given?.fields ?? []);

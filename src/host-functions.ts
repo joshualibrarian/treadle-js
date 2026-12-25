@@ -34,7 +34,7 @@ const exactAsData = (numerator: bigint, denominator: bigint): unknown =>
 const saying = (said: string | undefined, text: string): string => (said ? `${said}: ${text}` : text);
 
 /** Why a host's throw says it could not answer: its message, or its text; none where it throws nothing or reading either throws too. */
-function reasonOf(thrown: unknown): string {
+export function reasonOf(thrown: unknown): string {
   if (thrown === undefined || thrown === null) return "";
   try {
     return String(thrown instanceof Error ? thrown.message : thrown);

@@ -24,6 +24,7 @@ import {
 } from "../src/index.ts";
 import { answersFromJSON, argumentsFromJSON, type JSONMembers, loadWithJSONConstants } from "../src/json-answers.ts";
 import { IN_ORDER, type JSONObject, orderedJSON, orderedJSONText } from "../src/ordered-json.ts";
+import type { TagParser } from "../src/tags.ts";
 import { isKeyed } from "../src/value.ts";
 
 /** An error as the conformance suite states it, by its normative part: its code and the path of its field, or for an error in a source text its fragment, or neither (SPEC §12.2). */
@@ -45,12 +46,14 @@ interface Case {
   directory: string;
   /** In the directory form's order (SPEC §2.7). */
   fragments: { name: string; source: string }[];
-  /** `options.json`: lowered budgets, the bundle's name, the bundles it imports, constants, runs, a schema and reflection. */
+  /** `options.json`: lowered budgets, the bundle's name, the bundles it imports, the host's tags, constants, runs, a schema and reflection. */
   options: {
     budgets?: Partial<Budgets>;
     self?: string;
     /** Each bundle a `use` may bring in, by name, and the directory in the case that holds it (SPEC §2.8). */
     imports?: Record<string, string>;
+    /** Each of the host's tags, its parser as a table of the payloads it reads, each beside the canonical text it gives (SPEC §8.1). */
+    tags?: Record<string, Record<string, string>>;
     /** In the order `options.json` writes them, keys that look like integers among them (SPEC §12.6). */
     constants?: JSONMembers;
     runs?: RunCase[];
@@ -171,7 +174,7 @@ function errorsOf(errors: unknown): ExpectedError[] {
 
 /** Loads a case as a host would, its constants read by their contracts. */
 export function loadCase(testCase: Case): Evaluation {
-  const { budgets, self, imports, constants } = testCase.options;
+  const { budgets, self, imports, tags, constants } = testCase.options;
   for (const budget of Object.keys(budgets ?? {})) {
     if (!Object.hasOwn(DEFAULT_BUDGETS, budget)) throw new Error(`options.json: no budget named ${budget}`);
   }
@@ -183,8 +186,19 @@ export function loadCase(testCase: Case): Evaluation {
     budgets,
     bundleName: self,
     ...(resolve ? { imports: resolve } : {}),
+    ...(tags ? { declarations: { tags: parsersOf(tags) } } : {}),
     ...(constants ? { constants } : {}),
   });
+}
+
+/** A case's tags, each parser reading the payloads its table lists, and none other. */
+function parsersOf(tags: Record<string, Record<string, string>>): Record<string, TagParser> {
+  return Object.fromEntries(
+    Object.entries(tags).map(([tag, table]) => [
+      tag,
+      (payload: string) => (Object.hasOwn(table, payload) ? table[payload] : undefined),
+    ]),
+  );
 }
 
 /** A case's load in the conformance suite's terms, with the schema check, which has no path or fragment, and the reflection it asks for. */

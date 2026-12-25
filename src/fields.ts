@@ -92,7 +92,25 @@ interface OperandBase {
   readonly beneath?: true;
   /** A field of a key rule's shape: it judges the data the rest of the chain gives (SPEC §4.2). */
   readonly judges?: true;
+  readonly contribution?: Contribution;
 }
+
+/** The literal an operand is written in, as one of the entries of its name there: a literal's entries meet in no order (SPEC §2.2, §9). */
+export interface Contribution {
+  /** One for every entry of the name in the literal, whichever block of the literal writes it. */
+  readonly literal: object;
+  readonly entry: object;
+}
+
+const NAMED_IN = new WeakMap<object, Map<string, object>>();
+
+/** The literal of the entries named `key` that `literal`'s entries write, one for all its blocks (SPEC §2.2). */
+export const literalWithin = (literal: object, key: string): object =>
+  getOrCreate(
+    getOrCreate(NAMED_IN, literal, () => new Map()),
+    key,
+    () => ({}),
+  );
 
 /** An entry written in the chain's own text, read where it is written (SPEC §3.3, §9). */
 export interface WrittenOperand extends OperandBase {
@@ -135,7 +153,11 @@ interface Written {
 }
 
 /** What an entry at `span` writes for the field at `origin`, as an operand of its chain. */
-export function writtenOperand({ expr, scope, span, shape, edit, malformed }: Written, origin: Path): WrittenOperand {
+export function writtenOperand(
+  { expr, scope, span, shape, edit, malformed }: Written,
+  origin: Path,
+  contribution?: Contribution,
+): WrittenOperand {
   return {
     kind: "written",
     order: loadOrder(span.fragmentIndex),
@@ -146,6 +168,7 @@ export function writtenOperand({ expr, scope, span, shape, edit, malformed }: Wr
     ...(shape ? { shape } : {}),
     ...(edit ? { edit: true } : {}),
     ...(malformed ? { malformed: true } : {}),
+    ...(contribution ? { contribution } : {}),
   };
 }
 
@@ -410,8 +433,9 @@ export function lastEditWritten(binding: Binding): WrittenOperand | undefined {
 }
 
 /** Whether braces holding only annotations wrote the field, wherever it is written: it constrains nothing (SPEC §4.4). */
-export const describesOnly = (field: Binding): boolean =>
-  everyWritten(field, (written) => holdsOnlyAnnotations(written.expr));
+export const describesOnly = (field: Binding): boolean => everyWritten(field, writesOnlyAnnotations);
+
+const writesOnlyAnnotations = (written: WrittenOperand): boolean => holdsOnlyAnnotations(written.expr);
 
 /** Whether a field fixes its place in its container: braces holding only annotations fix none, and what else names the field places it (SPEC §3.7). */
 export const fixesPlace = (field: Binding): boolean => !field.annotationsOnly && !describesOnly(field);
@@ -432,8 +456,9 @@ export function holdValue(fields: Map<string, Binding>, key: string, binding: Bi
 export const isUnfilled = (field: Binding): boolean => field.slot === true;
 
 /** A field each entry of which is malformed, or holds braces whose every entry is: no shape judges it (SPEC §12.2). */
-export const writtenOnlyByMalformedEntries = (binding: Binding): boolean =>
-  everyWritten(binding, (operand) => operand.malformed === true || operand.expr.kind === "error");
+export const writtenOnlyByMalformedEntries = (binding: Binding): boolean => everyWritten(binding, isMalformed);
+
+const isMalformed = (operand: WrittenOperand): boolean => operand.malformed === true || operand.expr.kind === "error";
 
 /** A shape's fields as the claims that wear it hold them unanswered: its keys in its order, and the slot each is, once a claim holds one (SPEC §4.3). */
 export interface ShapeSlots {

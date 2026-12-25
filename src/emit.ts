@@ -439,7 +439,8 @@ class TypeScriptWriter {
     const lines: string[] = [];
     const doc = docBlock(field.docs, field.annotations, field.type, depth);
     if (doc) lines.push(doc);
-    const optional = field.required ? "" : "?";
+    // A function never crosses, so a field holding one is absent from every export (SPEC §12.1).
+    const optional = field.required && field.type.kind !== "function" ? "" : "?";
     lines.push(`${indent(depth)}${fieldName(field.name)}${optional}: ${this.typeText(field.type, depth)};`);
     return lines;
   }
@@ -453,9 +454,13 @@ class TypeScriptWriter {
       case "formula":
       case "unknown":
         return joined(["unknown"]);
+      case "function":
+        return joined(["never"]);
+      case "tag":
+        return joined(["string"]);
       case "scalar":
-        if (type.name === "string" || type.name === "pattern") return joined(["string"]);
-        return joined(type.name === "int" || type.name === "rational" ? ["number", "string"] : ["number"]);
+        if (type.name === "int" || type.name === "rational") return joined(["number", "string"]);
+        return joined(type.name === "float" || type.name === "instant" ? ["number"] : ["string"]);
       case "literal":
         return joined([typeof type.value === "string" ? stringLiteral(type.value) : String(type.value)]);
       case "quantity":

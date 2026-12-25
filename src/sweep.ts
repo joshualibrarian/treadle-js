@@ -44,6 +44,7 @@ import {
   isShape,
   itemsOf,
   type KeyedValue,
+  madeByTreadle,
   notedAt,
   peeked,
   roleOf,
@@ -52,7 +53,7 @@ import {
   type ValueOf,
 } from "./value.ts";
 import { keyedText, namesKeys, nothingFills, pathPrefix, pathText } from "./value-text.ts";
-import { type Reach, type Reached, walker } from "./value-walk.ts";
+import { holdsParts, type Reach, type Reached, walker } from "./value-walk.ts";
 
 /** A value set aside, or how to read it once the load is whole. */
 export type Aside = Value | ((held: () => Value | undefined) => Value);
@@ -339,6 +340,7 @@ export function checkClosedness(
   root: Value,
   { path: rootPath = [], judged = evaluator.setAside.judged }: { path?: Path; judged?: readonly Judged[] } = {},
 ): void {
+  if (!holdsParts(root) && !judged.length) return;
   const refusals: Refusal[] = [];
   const disjunctions: ValueOf<"disjunction">[] = [];
   const walk = walker({
@@ -358,7 +360,7 @@ export function checkClosedness(
       if (value.kind === "disjunction") disjunctions.pop();
     },
   });
-  walk(root, { path: rootPath, span: noPlace });
+  if (holdsParts(root)) walk(root, { path: rootPath, span: noPlace });
   for (const { value, path } of judged) walk(value, { path, span: noPlace });
   evaluator.say(sayRefusals(refusals));
 }
@@ -437,6 +439,7 @@ export function settleUndecidedDisjunctions(
   root: Value,
   { path: rootPath = [], span: rootSpan = noPlace() }: FieldAt = {},
 ): Value {
+  if (!holdsParts(root)) return root;
   const settled = new Map<Value, Value>();
   const settle = (disjunction: ValueOf<"disjunction">, path: Path, span: Span): Value => {
     const known = settled.get(disjunction);
@@ -490,13 +493,18 @@ export function settleUndecidedDisjunctions(
     lacking: ReadonlyMap<number, Path>,
     path: Path,
     span: Span,
+    failing: ReadonlyMap<number, Fault> = new Map(),
   ): Value => {
-    const faults = new Map<number, Fault>([...lacking].map(([index, at]) => [index, { code: "missing-required", at }]));
+    const faults = new Map<number, Fault>([
+      ...[...lacking].map(([index, at]): [number, Fault] => [index, { code: "missing-required", at }]),
+      ...failing,
+    ]);
     const arms = notedAt(disjunction);
+    const why = failing.size ? "holds what this run answers" : "has a value for every field it requires";
     return evaluator.within({ path }, () =>
       evaluator.fail(
         "no-disjunct",
-        `${pathPrefix(path)}no arm of ${armsText(disjunction)} has a value for every field it requires${reasons(disjunction, faults)}`,
+        `${pathPrefix(path)}no arm of ${armsText(disjunction)} ${why}${reasons(disjunction, faults)}`,
         span,
         arms ? [{ message: "the arms", span: arms }] : undefined,
       ),
@@ -504,33 +512,47 @@ export function settleUndecidedDisjunctions(
   };
   const keepAnsweringArms = (disjunction: ValueOf<"disjunction">, path: Path, span: Span): Value => {
     const lacking = new Map<number, Path>();
+    const failing = new Map<number, Fault>();
     const said = new Map<Arm, TreadleError[]>();
     const kept = disjunction.arms.filter((arm, index) => {
       // A claim's arm whose shapes give it only what leads back to a shape it met drops (SPEC §3.4, §12.1).
       if (isClaim(arm.value) && givesItselfAgain(arm.value)) return false;
       const read = evaluator.errors.taken(() => firstUnanswered(arm.value, path, span));
       said.set(arm, read.said);
-      if (read.value) lacking.set(index, read.value);
-      return !read.value;
+      if (read.value) {
+        lacking.set(index, read.value);
+        return false;
+      }
+      // At a run, an arm a formula it holds makes ⊥ drops, and what that formula said goes with it (SPEC §3.4, §10.4).
+      const run = evaluator.errors.taken(() => evaluator.formulas.failingAtRun(arm.value));
+      if (run.value) {
+        said.delete(arm);
+        failing.set(index, { code: run.said[0]?.code ?? "conflict", at: pathWithin(path, run.value.path) });
+        return false;
+      }
+      said.set(arm, [...read.said, ...run.said]);
+      return true;
     });
     // What an arm holds is said where it is read: of the arms kept, the default that decides them (SPEC §3.4).
     const decides = kept.find(({ isDefault }) => isDefault);
     for (const arm of decides ? [decides] : disjunction.arms) evaluator.say(said.get(arm) ?? []);
     // Arms that agree on the claim's data leave nothing to choose: it is the first of them (SPEC §3.4).
-    if (undecided(kept)) {
+    if (leftOpen(kept)) {
+      // A choice whose arms hold a formula waits for a run, which decides it (SPEC §3.4, §10.4).
+      if (kept.some(({ value }) => evaluator.formulas.heldIn(value))) {
+        return evaluator.formulas.deciding(keepArms(disjunction, kept), path);
+      }
       return evaluator.agreeOnData(kept.map(({ value }) => value))
         ? kept[0]!.value
         : undecidedAmong(disjunction, kept, path, span);
     }
     if (kept.length === disjunction.arms.length) return disjunction;
-    if (!kept.length) return noArmAnswers(disjunction, lacking, path, span);
+    if (!kept.length) return noArmAnswers(disjunction, lacking, path, span, failing);
     return keepArms(disjunction, kept);
   };
-  /** Whether `arms` leave a claim more than one value and no default, none of them a formula a run decides. */
-  const undecided = (arms: readonly Arm[]): boolean =>
-    arms.length > 1 &&
-    arms.some(({ value }) => roleOf(value) === "claim") &&
-    !arms.some(({ value, isDefault }) => isDefault || evaluator.formulas.waits(value));
+  /** Whether `arms` leave a claim more than one value and no default. */
+  const leftOpen = (arms: readonly Arm[]): boolean =>
+    arms.length > 1 && arms.some(({ value }) => roleOf(value) === "claim") && !arms.some(({ isDefault }) => isDefault);
   /** Each field `claim` leaves out, holding what its shapes give as the claim takes it (SPEC §3.4, §4.3). */
   const takeGiven = (claim: KeyedValue, { path, span }: Reached): void => {
     for (const [key, binding] of claim.fields) {
@@ -565,9 +587,14 @@ export function settleUndecidedDisjunctions(
   return settledRoot;
 }
 
+/** `at`, a field's path, from `path`, which holds it: none where it is elsewhere. */
+function pathWithin(path: Path, at: Path | undefined): Path {
+  return at && path.every((key, index) => at[index] === key) ? at.slice(path.length) : [];
+}
+
 function keepArms(disjunction: ValueOf<"disjunction">, kept: readonly Arm[]): Value {
   if (kept.length === 1) return kept[0]!.value;
-  return disjunctionOf(kept, disjunction.ambiguity);
+  return madeByTreadle(disjunctionOf(kept, disjunction.ambiguity));
 }
 
 /** Says why each disjunction export reads is ⊥ where a meet left it two defaults, once (SPEC §3.4, §12.2). */
@@ -588,23 +615,27 @@ export function reportAmbiguousReads(evaluator: Evaluator, root: Value): void {
   })(root, AT_THE_ROOT);
 }
 
-/** Whether what `claim`'s shapes give it leads back to a shape it met: an arm only its own shape would give (SPEC §3.4, §12.1). */
+/** Whether a demand of `claim` leads back to a shape it met: an arm only its own shape would answer; an optional field demands nothing (SPEC §3.4, §4.3, §12.1). */
 function givesItselfAgain(claim: KeyedValue): boolean {
   const met = new Set<Value>(claim.shapesMet ?? []);
   if (!met.size) return false;
   const seen = new Set<Value>();
-  const toVisit = [...claim.fields.values()].flatMap((field) =>
-    field.slot === true && field.value ? [field.value] : [],
-  );
+  const toVisit = demandedValues(claim, (field) => field.slot === true);
   for (let next = toVisit.pop(); next; next = toVisit.pop()) {
     if (seen.has(next)) continue;
     seen.add(next);
     if (met.has(next)) return true;
     if (next.kind === "disjunction") for (const { value } of next.arms) toVisit.push(value);
-    else if (isShape(next) && isKeyed(next))
-      for (const { value } of next.fields.values()) if (value) toVisit.push(value);
+    else if (isShape(next) && isKeyed(next)) toVisit.push(...demandedValues(next));
   }
   return false;
+}
+
+/** The values of the fields `container` demands that pass `test`. */
+function demandedValues(container: KeyedValue, test: (field: Binding) => boolean = () => true): Value[] {
+  return [...container.fields].flatMap(([key, field]) =>
+    container.required?.has(key) && test(field) && field.value ? [field.value] : [],
+  );
 }
 
 /** Each arm a disjunction left undecided holds, by number: the arms that make it one fault. */

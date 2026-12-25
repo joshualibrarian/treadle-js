@@ -5,11 +5,26 @@ import { PARSE_TREE_FORMAT, ParseTreeFormatError } from "./version.ts";
 
 export const RESERVED_NAMES: ReadonlySet<string> = new Set(["true", "false", "null", "_"]);
 
-export const PRIMITIVE_TYPES = ["int", "rational", "float", "string", "pattern", "instant"] as const;
+export const PRIMITIVE_TYPES = [
+  "int",
+  "rational",
+  "float",
+  "string",
+  "pattern",
+  "instant",
+  "color",
+  "function",
+] as const;
 /** A primitive type's name, `int` in `#int` (SPEC §3.1). */
 export type PrimitiveType = (typeof PRIMITIVE_TYPES)[number];
 const PRIMITIVE_TYPE_NAMES: ReadonlySet<string> = new Set(PRIMITIVE_TYPES);
 export const isPrimitiveType = (name: string): name is PrimitiveType => PRIMITIVE_TYPE_NAMES.has(name);
+/** A primitive type of data: every one but `#function` (SPEC §7.1). */
+export type ScalarType = Exclude<PrimitiveType, "function">;
+export const isScalarType = (name: string): name is ScalarType => name !== "function" && isPrimitiveType(name);
+
+/** The tags the language gives a parser (SPEC §8.1). */
+export const TAGS: readonly string[] = ["pattern", "instant", "color"];
 
 export function assertCurrentTreeFormat(document: Document): void {
   if (document.treeFormat !== PARSE_TREE_FORMAT) throw new ParseTreeFormatError(document.treeFormat);

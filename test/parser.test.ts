@@ -51,6 +51,17 @@ test("doc comments attach to the entry below", () => {
   ]);
 });
 
+test("a path is its nesting written out, its doc comment its last key's", () => {
+  const document = tree("/// Drawn as a bar.\nmars.presentation.bar: true");
+  const mars = entryNamed(document.entries, "mars");
+  const presentation = entryNamed(body(mars.value), "presentation");
+  const bar = entryNamed(body(presentation.value), "bar");
+  assert.deepEqual(
+    [mars.docs, presentation.docs, bar.docs, bar.value.kind],
+    [undefined, undefined, ["Drawn as a bar."], "boolean"],
+  );
+});
+
 test("an expression stays an expression, and a sequence keeps its order", () => {
   const document = tree(`
 pancakes: {

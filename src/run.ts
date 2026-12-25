@@ -100,8 +100,9 @@ export class Run {
       () => {
         const value = compute();
         evaluator.thunks.forceWhole(value);
+        const judgedBefore = evaluator.setAside.judged.length;
         evaluator.setAside.judge(value);
-        checkClosedness(evaluator, value, at);
+        checkClosedness(evaluator, value, { ...at, judged: evaluator.setAside.judged.slice(judgedBefore) });
         return settleUndecidedDisjunctions(evaluator, value, at);
       },
       () => {

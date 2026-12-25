@@ -158,7 +158,8 @@ export class Axes {
   }
 
   private inAxisOrder(name: string): void {
-    this.evaluator.declarations.axes.push(name);
+    const { declarations } = this.evaluator;
+    declarations.axes = [...declarations.axes, name];
   }
 
   /** A facet with a refused key list is still declared, with the keys that are valid (SPEC §6.3). */

@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -88,6 +88,23 @@ test("the built package is treadle-js, which plain Node requires and imports by 
   });
   assert.deepEqual({ status, stderr }, { status: 0, stderr: "" });
   assert.deepEqual(JSON.parse(stdout), ["treadle-js", ">=22.12", { a: 1 }, true]);
+});
+
+test("two copies of the package read each other's values: a colour one builds is a colour to the other", () => {
+  const copies = ["a", "b"].map((name) => {
+    const at = join(SCRATCH, "copies", name);
+    cpSync(builtPackage(), join(at, "node_modules", "treadle-js"), { recursive: true });
+    return at;
+  });
+  const script = [
+    'const { createRequire } = require("node:module");',
+    'const [a, b] = process.argv.slice(1).map((at) => createRequire(`${at}/here.js`)("treadle-js"));',
+    'const loaded = b.load([{ source: "$c: { x: #color }\\nv: $c.x" }], { constants: { c: { x: a.color("#F80") } } });',
+    "console.log(JSON.stringify([a.load === b.load, b.toHost(loaded.root), b.verify(loaded).map((e) => e.code)]));",
+  ].join("\n");
+  const { status, stdout, stderr } = spawnSync(process.execPath, ["-e", script, ...copies], { encoding: "utf8" });
+  assert.deepEqual({ status, stderr }, { status: 0, stderr: "" });
+  assert.deepEqual(JSON.parse(stdout), [false, { v: "#ff8800" }, []]);
 });
 
 test("the built package loads, and a claim's fields iterate, in an engine with no `Iterator` global", () => {

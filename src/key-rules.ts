@@ -1,5 +1,4 @@
 import type { Budget } from "./budgets.ts";
-import { getOrCreate } from "./collections.ts";
 import { notesBeside, type TreadleError, withWhatIsWrong } from "./errors.ts";
 import {
   ANNOTATIONS,
@@ -13,7 +12,6 @@ import {
 } from "./fields.ts";
 import { keyText, listed, MOST_KEYS, quoted } from "./message-text.ts";
 import { parseUnit } from "./parser.ts";
-import type { Pattern } from "./pattern.ts";
 import { pastSigil, type Span } from "./source.ts";
 import { dimensionOf, sameDimension } from "./units.ts";
 import {
@@ -39,27 +37,11 @@ export function armsNothing(rule: Requirement, claim: KeyedValue): boolean {
 /** A key rule that gives what it claims a shape, `_: T` rather than a bare test. */
 export type ShapedKeyRule = KeyRule & { shape: Lazy };
 
-/** What each key rule's pattern found of each name it was tried on, where what spends the budget keeps none of its own:
- *  a pattern answers a name once. */
-const TRIED = new WeakMap<object, Map<string, boolean>>();
-
-/** Whether `pattern` matches `key`, tried once; none where the budget stopped it. */
-function matches(pattern: Pattern, key: string, budget: Budget): boolean | undefined {
-  const tried = getOrCreate(budget.answers ?? TRIED, pattern, () => new Map<string, boolean>());
-  const known = tried.get(key);
-  if (known !== undefined) return known;
-  const hit = pattern.test(key, budget);
-  if (hit !== undefined) tried.set(key, hit);
-  return hit;
-}
-
 /** Whether a key rule's test passes the field name `key` (SPEC §4.2). */
 export function passes(predicate: KeyPredicate, key: string, budget: Budget): boolean {
   if (predicate.kind === "any") return true;
   if (predicate.kind === "facet") {
-    return (
-      predicate.keys?.includes(key) ?? (predicate.pattern ? matches(predicate.pattern, key, budget) === true : false)
-    );
+    return predicate.keys?.includes(key) ?? (predicate.pattern ? predicate.pattern.test(key, budget) === true : false);
   }
   if (predicate.kind === "units") {
     const terms = parseUnit(key);
@@ -69,7 +51,7 @@ export function passes(predicate: KeyPredicate, key: string, budget: Budget): bo
   const pattern = predicate.pattern.get();
   // A key rule's test is a pattern literal (SPEC A.2), or ⊥ where the literal was refused.
   if (pattern.kind !== "pattern") return false;
-  const hit = matches(pattern.pattern, key, budget);
+  const hit = pattern.pattern.test(key, budget);
   if (hit === undefined) return false;
   return predicate.kind === "excluding" ? !hit : hit;
 }

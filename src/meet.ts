@@ -511,7 +511,10 @@ export class Meet {
     if (a.kind === "formula") return this.meetFormula(a, b, path);
     if (b.kind === "formula") return this.meetFormula(b, a, path);
     if (a.kind === "disjunction" || b.kind === "disjunction") return this.distributed(a, b, path);
-    if (a.kind === "function" || b.kind === "function") return this.meetFunction(a, b, path);
+    // A constraint judges a function as it judges any value of another kind (SPEC §7.1).
+    if ((a.kind === "function" || b.kind === "function") && !isConstraint(a) && !isConstraint(b)) {
+      return this.meetFunction(a, b, path);
+    }
     if (a.kind === "struct" && b.kind === "struct") return this.gathered(a, b, path);
     return inRole(this.meetUnkeyed(a, b, path), meetRoles(roleOf(a), roleOf(b)));
   }
@@ -637,7 +640,7 @@ export class Meet {
     };
   }
 
-  /** A function meets only `_` and itself (SPEC §7.1). */
+  /** Of values that are not constraints, a function meets only `_` and itself (SPEC §7.1). */
   private meetFunction(a: Value, b: Value, path: Path): Value {
     if (a.kind === "function" && b.kind === "function" && sameFunction(a, b)) return a;
     const other = a.kind === "function" ? b : a;
@@ -645,7 +648,7 @@ export class Meet {
     return this.fail(
       "conflict",
       path,
-      () => `a function meets only \`_\` and itself, not ${named}`,
+      () => `a function meets only \`_\`, \`#function\` and itself, not ${named}`,
       { first: a, second: b, note: "the other value" },
       (said, at) => this.replaceHint(a, b, said, at),
     );

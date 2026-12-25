@@ -14,6 +14,7 @@ import type { Scope } from "./scope.ts";
 import type { Span } from "./source.ts";
 import type { UnitTerm } from "./unit-text.ts";
 import type { Dimension, UnitDeclaration } from "./units.ts";
+import { VERSION } from "./version.ts";
 
 /** Who is speaking (SPEC §3.2): a shape offered for claims to satisfy, or what a document asserts. */
 export type Role = "vocabulary" | "claim";
@@ -50,8 +51,8 @@ interface Written {
   metAt?: Span;
 }
 
-/** A type value's name: a primitive type's, or `top` for `_`. */
-export type TypeName = "top" | PrimitiveType;
+/** A type value's name: a primitive type's, a host's tag, whose type it names (SPEC §8.1), or `top` for `_`. */
+export type TypeName = "top" | PrimitiveType | (string & {});
 
 /** An evaluated treadle value. */
 export type Value = (
@@ -129,6 +130,8 @@ export type Value = (
   | { kind: "conjunction"; parts: Value[] }
   | ({ kind: "pattern"; pattern: Pattern; datum?: boolean } & WithRole)
   | ({ kind: "instant"; ms: number } & WithRole)
+  /** A value a tag writes and holds by its canonical text: a colour, or a value of a host's tag (SPEC §8.1, §8.4). */
+  | ({ kind: "tagged"; tag: string; text: string } & WithRole)
   | ({ kind: "measure"; name: string } & WithRole)
   /** An axis's key, `~pressure.mmHg`: a unit's text with its terms, or a facet's key (SPEC §6.1). */
   | ({ kind: "key"; axis: string; key: string; terms?: readonly UnitTerm[] } & WithRole)
@@ -161,6 +164,8 @@ export interface Arm {
   readonly isDefault: boolean;
   /** @internal What it carries of the `*`s it was met from, from which the default is decided (SPEC §3.4). */
   readonly marks?: Marks;
+  /** @internal The disjunction a written disjunction brought it in, which reflection names it by (SPEC §12.3). */
+  readonly via?: Value;
 }
 
 /** @internal What a function the host does not answer does when it is called: the body a document writes, or a built-in's work. */
@@ -342,6 +347,7 @@ export const SCALAR_KINDS: ReadonlySet<Value["kind"]> = new Set([
   "boolean",
   "null",
   "instant",
+  "tagged",
   "quantity",
   "key",
 ]);
@@ -401,6 +407,7 @@ const SPEAKS_IN_A_ROLE: ReadonlySet<Value["kind"]> = new Set([
   "boolean",
   "null",
   "instant",
+  "tagged",
   "list",
   "pattern",
   "measure",
@@ -446,6 +453,7 @@ export function sameScalar(a: Value, b: Value): boolean | undefined {
   if (a.kind === "boolean" && b.kind === "boolean") return a.value === b.value;
   if (a.kind === "null" && b.kind === "null") return true;
   if (a.kind === "instant" && b.kind === "instant") return a.ms === b.ms;
+  if (a.kind === "tagged" && b.kind === "tagged") return a.tag === b.tag && a.text === b.text;
   if (a.kind === "key" && b.kind === "key") return a.key === b.key && (a.terms ? !!b.terms : a.axis === b.axis);
   if (a.kind === "quantity" && b.kind === "quantity") {
     return a.unit === b.unit ? numbersEqual(numberValueOf(a), numberValueOf(b)) : undefined;
@@ -492,8 +500,11 @@ export function itemReadSoFar(item: Value): Value | undefined {
   return item.item.state === "done" ? item.item.value : undefined;
 }
 
-/** Each value treadle made and handed out. */
-const MADE_BY_TREADLE = new WeakSet<object>();
+/** Each value treadle made and handed out, by every copy of this version the realm loads, so one copy reads what another made. */
+const realm = globalThis as { [key: symbol]: WeakSet<object> | undefined };
+const MADE_KEY = Symbol.for(`treadle-js ${VERSION} values`);
+const MADE_BY_TREADLE = realm[MADE_KEY] ?? new WeakSet<object>();
+realm[MADE_KEY] = MADE_BY_TREADLE;
 
 /** Marks a value as one treadle made, which a host may hand back and have read as it is (SPEC §12.6). */
 export function madeByTreadle<T extends Value>(value: T): T {
@@ -513,3 +524,14 @@ export function listDefinedAs(list: ValueOf<"list">, name: string): void {
 
 /** @internal The definition that gives `list`, where one does. */
 export const definitionOfList = (list: ValueOf<"list">): string | undefined => LISTS_DEFINED.get(list);
+
+const READ_AS = new WeakMap<Value, Definition>();
+
+/** @internal Remembers that `value` is `definition`'s value as a reference to it reads it, placed where the reference is written: its provenance, as a struct's names the definition it was written against (SPEC §4.5). */
+export function readAs<T extends Value>(value: T, definition: Definition): T {
+  READ_AS.set(value, definition);
+  return value;
+}
+
+/** @internal The definition `value` is as a reference to it reads it, where it is one. */
+export const definitionReadAs = (value: Value): Definition | undefined => READ_AS.get(value);

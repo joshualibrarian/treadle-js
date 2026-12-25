@@ -18,6 +18,18 @@ test("the host calls a function at a run, its arguments read as answers are", ()
   assert.deepEqual([call("whole", 3), call("whole", 1.5), call("whole", 3n)], [6, 3, 6]);
 });
 
+test("what a call gives, and each part of it, is read as itself where the host hands it back", () => {
+  const evaluation = loadedClean("later(t): t + 1h\nboth(t): { at: t + 1h }\nsame(x): x");
+  const run = new Run(evaluation);
+  const call = (name: string, given: unknown) => run.call(field(evaluation, name), [given]).value;
+  const twoHours = "instant`1970-01-01T02:00:00Z`";
+  assert.equal(inspect(call("later", call("later", instant(0)))), twoHours);
+  const both = call("both", instant(0));
+  assert.equal(inspect(call("later", both.kind === "struct" ? both.fields.get("at")?.value : undefined)), twoHours);
+  const data = call("same", { kind: "instant", ms: 5 });
+  assert.deepEqual(inspect(call("same", data)), inspect(data));
+});
+
 test("a host's answer cannot ask the run it answers, by a call or by a formula", () => {
   const evaluation = loadedClean(
     `${SITE}$pantry: { stock(item): #int }\nviaHost(item): $pantry.stock(item)\np: $site.n + 0`,

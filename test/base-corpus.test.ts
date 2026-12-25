@@ -1,7 +1,8 @@
 /** The conformance suite's documents loaded over bases: each case of more than one fragment, every prefix of its fragments a base, the
  *  rest loaded over it, held to the load of both, value, errors and reflection alike; two loads over one base the same
- *  in either order, steps and all; and the base's own evaluator, once a load has read it, the same whichever load came
- *  first, and moved by no load after. A case that lowers a budget is left out, since a load over a base spends less. */
+ *  in either order, steps and all; the base's own evaluator, once a load has read it, the same whichever load came
+ *  first, and moved by no load after; and each case of three fragments or more over a base built over a base. A case
+ *  that lowers a budget is left out, since a load over a base spends less. */
 
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -97,6 +98,19 @@ for (const testCase of corpus) {
       ] as const) {
         assert.equal(said(x), said(y), `over its first ${k}, in another order`);
         assert.equal(x.budget.stepsTaken, y.budget.stepsTaken, `over its first ${k}, in another order: steps`);
+      }
+    }
+  });
+}
+
+for (const testCase of corpus.filter((c) => c.fragments.length > 2)) {
+  test(`${testCase.name}, over a base built over a base`, () => {
+    const plain = said(loaded(testCase, testCase.fragments));
+    const { fragments } = testCase;
+    for (let k = 1; k < fragments.length - 1; k++) {
+      for (let j = k + 1; j < fragments.length; j++) {
+        const over = loaded(testCase, fragments.slice(k, j), baseOf(testCase, k));
+        assert.equal(said(loaded(testCase, fragments.slice(j), over)), plain, `over ${k}, then ${j}`);
       }
     }
   });

@@ -22,6 +22,32 @@ import type { Span } from "./source.ts";
 export const sigilOf = ({ definition, annotation }: Pick<Field, "definition" | "annotation">): string =>
   definition ? "#" : annotation ? "@" : "";
 
+/** Whether a literal's entries may write one name twice: they write one so, or a computed key or a generator writes a name only binding knows (SPEC §2.2). */
+export function mayWriteANameTwice(entries: readonly Entry[]): boolean {
+  const named = new Set<string>();
+  for (const entry of entries) {
+    if (entry.kind === "computedField" || isGenerator(entry)) return true;
+    if (entry.kind !== "field") continue;
+    const key = `${sigilOf(entry)}${entry.name}`;
+    if (named.has(key)) return true;
+    named.add(key);
+  }
+  return false;
+}
+
+/** The entries of a literal that bind: every well-formed one, and of a name none writes well-formed, its first malformed one (SPEC §2.2, §12.2). */
+export function bindingEntries(entries: readonly Entry[]): Entry[] {
+  const keyOf = (field: Field): string => `${sigilOf(field)}${field.name}`;
+  const named = new Set<string>();
+  for (const entry of entries) if (entry.kind === "field" && !entry.malformed) named.add(keyOf(entry));
+  return entries.filter((entry) => {
+    if (entry.kind !== "field" || !entry.malformed) return true;
+    if (named.has(keyOf(entry))) return false;
+    named.add(keyOf(entry));
+    return true;
+  });
+}
+
 /** Braces or brackets that hold annotations and nothing else: what a field says of itself (SPEC §4.4). */
 export function holdsOnlyAnnotations(expression: Expr): boolean {
   const literal = ungrouped(expression);
@@ -243,6 +269,85 @@ export function namesRead(expression: Expr): NamesRead {
   }
   return { fields, definitions };
 }
+
+/** The names `expression` reads from outside it: each read that no literal, parameter or variable around it in
+ *  `expression` binds. A comprehension's or a conditional's keys bind no name, and an annotation reads outside its literal. */
+export function namesReadFromOutside(expression: Expr): NamesRead {
+  return getOrCreate(NAMES_READ_FROM_OUTSIDE, expression, () => {
+    const fields = new Set<string>();
+    const definitions = new Set<string>();
+    const stack: { term: Expr; bound: Bound | undefined }[] = [{ term: expression, bound: undefined }];
+    // What a comprehension or a conditional writes binds no name its body reads, whatever its keys.
+    const pushEntry = (entry: Entry, inside: Bound, outside: Bound | undefined): void => {
+      if (entry.kind === "for") {
+        stack.push({ term: entry.source, bound: inside });
+        const each = variables(entry.variables, inside);
+        if (entry.guard) stack.push({ term: entry.guard, bound: each });
+        for (const written of entry.body.entries) pushEntry(written, each, outside);
+      } else if (entry.kind === "if") {
+        stack.push({ term: entry.condition, bound: inside });
+        for (const written of entry.body.entries) pushEntry(written, inside, outside);
+      } else {
+        const bound = isAnnotationEntry(entry) ? outside : inside;
+        for (const term of expressionsOf(entry)) stack.push({ term, bound });
+      }
+    };
+    for (let next = stack.pop(); next; next = stack.pop()) {
+      const { term, bound } = next;
+      if (term.kind === "reference") {
+        if (!(term.definition && isPrimitiveType(term.name)) && !isBound(bound, term.name, term.definition))
+          (term.definition ? definitions : fields).add(term.name);
+      } else if (term.kind === "function") {
+        stack.push({ term: term.body, bound: variables(term.parameters, bound) });
+      } else if (term.kind === "each") {
+        stack.push({ term: term.source, bound });
+        const each = variables(term.variables, bound);
+        for (const inner of term.guard ? [term.guard, term.body] : [term.body])
+          stack.push({ term: inner, bound: each });
+      } else if (term.kind === "struct" || term.kind === "sequence") {
+        const inside: Bound = {
+          fields: keysWritten(term.entries, false),
+          definitions: keysWritten(term.entries, true),
+          outer: bound,
+        };
+        for (const entry of term.entries) pushEntry(entry, inside, bound);
+      } else {
+        for (const inner of children(term)) stack.push({ term: inner, bound });
+      }
+    }
+    return { fields, definitions };
+  });
+}
+
+const NAMES_READ_FROM_OUTSIDE = new WeakMap<Expr, NamesRead>();
+
+/** The names bound around a read: a literal's keys, or a function's parameters or a comprehension's variables. */
+interface Bound {
+  fields: ReadonlySet<string>;
+  definitions: ReadonlySet<string>;
+  outer: Bound | undefined;
+}
+
+const NO_NAMES: ReadonlySet<string> = new Set();
+
+const variables = (names: readonly string[], outer: Bound | undefined): Bound => ({
+  fields: new Set(names),
+  definitions: NO_NAMES,
+  outer,
+});
+
+function isBound(bound: Bound | undefined, name: string, definition: boolean): boolean {
+  for (let at = bound; at; at = at.outer) if ((definition ? at.definitions : at.fields).has(name)) return true;
+  return false;
+}
+
+/** The names a literal's entries write under their own keys, its definitions' or its fields'. */
+const keysWritten = (entries: readonly Entry[], definition: boolean): ReadonlySet<string> =>
+  new Set(
+    entries.flatMap((entry) =>
+      entry.kind === "field" && !entry.annotation && entry.definition === definition ? [entry.name] : [],
+    ),
+  );
 
 /** The oracles `expression` reads, anywhere in it: `$site.port` reads `site`. */
 export function oraclesRead(expression: Expr): Set<string> {

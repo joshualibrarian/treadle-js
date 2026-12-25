@@ -188,6 +188,18 @@ export class FacetSelector {
 /** What a facet's stamp marks, each with its stamp: the structs it made, and the definitions described claims are written against (SPEC §3.3, §6.3). */
 const STAMPED = new WeakMap<Expr, FacetStamp>();
 
+const WRAPPED = new WeakMap<object, Map<string, object>>();
+
+/** `wrap(written, stamps)`, made once for each text and stamps alike: every load reads a faceted fragment's text as one. */
+export function stamped<T extends object>(
+  written: T,
+  stamps: readonly FacetStamp[],
+  wrap: (written: T, stamps: readonly FacetStamp[]) => T,
+): T {
+  const wrapped = getOrCreate(WRAPPED, written, () => new Map<string, object>());
+  return getOrCreate(wrapped, JSON.stringify(stamps), () => wrap(written, stamps)) as T;
+}
+
 /** A faceted fragment's claim, its values moved under the keys it selects: `x: 1` in `locale/es` is `x: { es: 1 }`. */
 export function wrapClaims(entry: Entry, stamps: readonly FacetStamp[]): Entry {
   if (isDirective(entry) || isShapeOnly(entry)) return entry;

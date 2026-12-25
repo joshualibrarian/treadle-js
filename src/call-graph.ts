@@ -12,7 +12,7 @@ import {
 import type { Budget } from "./budgets.ts";
 import { getOrCreate } from "./collections.ts";
 import type { FunctionDeclared } from "./function-paths.ts";
-import { children, expressionsOf, meetOperands, sigilOf } from "./syntax.ts";
+import { bindingEntries, children, expressionsOf, meetOperands, sigilOf } from "./syntax.ts";
 
 /** A cycle of calls by name: its functions from the one declared first in load order, and the call by which that one enters it. */
 export interface CallCycle {
@@ -95,7 +95,7 @@ class CallGraph {
 
   /** Each function the documents declare by name, with its calls; every fragment's root is one level (SPEC §2.7). */
   of(documents: readonly Document[]): FunctionNode[] {
-    const root = documents.flatMap((document) => declaredOnce(document.entries));
+    const root = documents.flatMap((document) => bindingEntries(document.entries));
     this.work.push({ entries: root, scope: this.level(undefined, root) });
     for (let next = this.work.pop(); next; next = this.work.pop()) {
       if ("entries" in next) this.visitEntries(next.entries, next.scope, next.caller);
@@ -156,7 +156,7 @@ class CallGraph {
       const met = literals.get(key);
       if (met) {
         literals.delete(key);
-        const inside = met.flatMap((literal) => declaredOnce(literal.entries));
+        const inside = met.flatMap((literal) => bindingEntries(literal.entries));
         this.work.push({ entries: inside, scope: this.level(scope, inside), caller });
       }
     }
@@ -175,7 +175,7 @@ class CallGraph {
       }
       case "struct":
       case "sequence": {
-        const inside = declaredOnce(expression.entries);
+        const inside = bindingEntries(expression.entries);
         this.work.push({ entries: inside, scope: this.level(scope, inside), caller });
         return;
       }
@@ -210,16 +210,3 @@ const shadowing = (names: readonly string[], parent: FunctionScope | undefined):
 
 /** A field's name in its namespace: `#d`, `@a` and `a` are three. */
 const keyOf = (field: Extract<Entry, { kind: "field" }>): string => `${sigilOf(field)}${field.name}`;
-
-/** The entries of a literal that bind: the first well-formed one of each name, else its first malformed one (SPEC §2.2, §12.2). */
-function declaredOnce(entries: readonly Entry[]): Entry[] {
-  const declaring = new Map<string, Entry>();
-  for (const entry of entries) {
-    if (entry.kind !== "field") continue;
-    const earlier = declaring.get(keyOf(entry));
-    if (!earlier || (earlier.kind === "field" && earlier.malformed && !entry.malformed)) {
-      declaring.set(keyOf(entry), entry);
-    }
-  }
-  return entries.filter((entry) => entry.kind !== "field" || declaring.get(keyOf(entry)) === entry);
-}

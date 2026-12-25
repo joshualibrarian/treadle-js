@@ -29,6 +29,11 @@ test("a key is followed by one space, after its colon, its `?:` or its `=`", () 
   assert.equal(formatted("?gift :{message:#string}"), "?gift: { message: #string }\n");
 });
 
+test("a path keeps its keys as written, a function at its end its parameters against its name", () => {
+  assert.equal(formatted('"meteor-showers" . bar."x y"  :1'), '"meteor-showers".bar."x y": 1\n');
+  assert.equal(formatted("tools.double (x):x*2"), "tools.double(x): x * 2\n");
+});
+
 test("a binary operator, and the ternary's marks, take a space on each side", () => {
   assert.equal(formatted("x: a&b|c+d==e*f"), "x: a & b | c + d == e * f\n");
   assert.equal(formatted("x: c?a:b"), "x: c ? a : b\n");

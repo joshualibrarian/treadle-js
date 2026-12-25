@@ -65,10 +65,11 @@ function withDefaultsDecided(arms: readonly MarkedArm[]): Arm[] {
   const carriesAll = (ways: Marks | undefined): boolean =>
     (ways ?? []).some((way) => [...most].every(([marking, times]) => way.get(marking) === times));
   const together = most.size > 0 && arms.some(({ marks }) => carriesAll(marks));
-  return arms.map(({ value, marks }) => ({
+  return arms.map(({ value, marks, via }) => ({
     value,
     isDefault: together ? carriesAll(marks) : Boolean(marks?.length),
     ...(marks?.length ? { marks } : {}),
+    ...(via ? { via } : {}),
   }));
 }
 

@@ -1,15 +1,17 @@
 import { Budget, type Budgets } from "./budgets.ts";
+import { COLOR_HINT, canonicalColor } from "./colors.ts";
 import { convert, isConversionFailure } from "./conversion.ts";
 import type { ErrorCode } from "./errors.ts";
 import type { Evaluation } from "./evaluation.ts";
 import { type Binding, declarationStep, HOST_EXPRESSION, type Path, readyBinding, writtenOperand } from "./fields.ts";
 import { holdsInstant, INSTANT_RANGE_TEXT, instantValue } from "./instants.ts";
-import { grouped, quoted, withArticle } from "./message-text.ts";
+import { grouped, quoted, stringText, withArticle } from "./message-text.ts";
 import { DIVISION_BY_ZERO, floatValue, integerValue, rationalValue } from "./numbers.ts";
 import { parseUnit } from "./parser.ts";
 import { bitLength } from "./ratio.ts";
 import type { Scope } from "./scope.ts";
 import { noPlace } from "./source.ts";
+import { HOST_TAG_RULE, isHostTagName, taggedValue } from "./tags.ts";
 import { unitTerms } from "./unit-text.ts";
 import { dimensionOf, quantityValue, sameDimension, type UnitDeclaration, unknownUnitMessage } from "./units.ts";
 import {
@@ -82,7 +84,7 @@ export function inUnit(evaluation: Evaluation, value: Value, unit: string): Valu
 const noUnitSpelling = (unit: string): string =>
   `${quoted(unit)} is no unit's spelling — write it as a quantity does, as \`km/h\` or \`m/s²\``;
 
-/** Each value a host builds, by `fromHost`, `exact`, `quantity` or `instant`, and for a ⊥ why: read by a load or a run, what it refuses is said where it is read, named by its path there (SPEC §12.6). */
+/** Each value a host builds, by `fromHost`, `exact`, `quantity`, `instant` or `color`, and for a ⊥ why: read by a load or a run, what it refuses is said where it is read, named by its path there (SPEC §12.6). */
 const MADE_BY_HOST = new WeakMap<Value, Refusal | undefined>();
 
 /** ⊥ holding why a host's datum at `path` has no value, named by that path, as treadle made it. */
@@ -107,7 +109,20 @@ export function exact(numerator: bigint, denominator: bigint): Value {
 }
 
 /** An instant a host builds, from its POSIX milliseconds: ⊥ holding why where they are no whole number within treadle's instants (SPEC §8.3, §12.6). */
-export const instant = (ms: number): Value => fromHost(instantValue(ms));
+export const instant = (ms: number): Value => fromHost(madeByTreadle(instantValue(ms)));
+
+/** A colour a host builds, from text a colour's payload may be, `#f28c00`: ⊥ holding why where it is none (SPEC §8.4, §12.6). */
+export function color(text: string): Value {
+  const hex = canonicalColor(text);
+  if (hex) return fromHost(madeByTreadle(taggedValue("color", hex)));
+  return refusedByHost(new Refusal(`the host's text ${stringText(text)} is not a colour — ${COLOR_HINT}`));
+}
+
+/** A value of a host's own tag a host builds, from the tag and the canonical text its parser gives: ⊥ holding why where no host's tag has that name (SPEC §8.1, §12.6). */
+export function tagged(tag: string, text: string): Value {
+  if (isHostTagName(tag)) return fromHost(madeByTreadle(taggedValue(tag, text)));
+  return refusedByHost(new Refusal(`${stringText(tag)} cannot be a host's tag — ${HOST_TAG_RULE}`));
+}
 
 /** A host's JavaScript number (SPEC §12.6): a whole one exact, unless its contract admits a float and no exact number. */
 function hostNumber(raw: number): NumberValue {
@@ -315,7 +330,7 @@ class HostReader {
     if (!this.budget.allowsDepth(level)) return BOTTOM;
     this.frames.push({ ...opened, raw, ...(key === undefined ? {} : { key }), level, next: 0 });
     this.onPath.add(raw);
-    const value = madeByTreadle(opened.value);
+    const value = this.made(opened.value);
     this.containers.set(raw, value);
     if (this.reading.apart) MADE_BY_HOST.set(value, undefined);
     return value;
@@ -323,34 +338,39 @@ class HostReader {
 
   /** A datum that holds no other: a scalar, an instant, a function, or a value treadle made. */
   private datum(raw: unknown, { field }: { field: boolean }): Value | Refusal {
-    if (raw === null) return madeByTreadle({ kind: "null" });
+    if (raw === null) return this.made({ kind: "null" });
     if (raw instanceof Refusal) return raw;
-    if (isValue(raw)) return this.made(raw);
-    if (raw instanceof Date) return this.made(instantValue(raw.getTime()));
+    if (isValue(raw)) return this.handedBack(raw);
+    if (raw instanceof Date) return this.handedBack(instantValue(raw.getTime()));
     switch (typeof raw) {
       case "number":
         return Number.isFinite(raw) ? this.withinNumberBits(hostNumber(raw)) : notFinite(String(raw));
       case "bigint":
         return this.withinNumberBits(integerValue(raw));
       case "boolean":
-        return madeByTreadle({ kind: "boolean", value: raw });
+        return this.made({ kind: "boolean", value: raw });
       case "string":
         if (LONE_SURROGATE.test(raw)) {
           return new Refusal("the host's string holds a lone surrogate, which no treadle text can write");
         }
-        return madeByTreadle({ kind: "string", value: raw });
+        return this.made({ kind: "string", value: raw });
       case "undefined":
         return new Refusal(`the host's answer is undefined${field ? " — leave the name out instead" : ""}`);
       case "function":
         this.reading.constant?.keep(raw as HostFunction);
-        return madeByTreadle(hostFunction(raw as HostFunction));
+        return this.made(hostFunction(raw as HostFunction));
       default:
         return new Refusal(`the host's answer, a ${typeof raw}, has no treadle meaning`);
     }
   }
 
+  /** `value`, marked as treadle's where the host gets it, read apart from any load: the host may hand it back (SPEC §12.6). */
+  private made<T extends Value>(value: T): T {
+    return this.reading.apart ? madeByTreadle(value) : value;
+  }
+
   /** A value a host built or a load gave, read as it is but for what this load holds it to. */
-  private made(raw: Value): Value | Refusal {
+  private handedBack(raw: Value): Value | Refusal {
     // A ⊥ the host built is refused for its reason where it is read; one another load or run gave was said there (SPEC §11, §12.6).
     if (raw.kind === "bottom") return MADE_BY_HOST.get(raw) ?? raw;
     if (raw.kind === "instant") {
@@ -363,7 +383,7 @@ class HostReader {
           "out-of-range",
         );
       }
-      return madeByTreadle(raw);
+      return this.made(raw);
     }
     if (raw.kind !== "number" && raw.kind !== "quantity") return raw;
     // An exact number past a double is held to the number budget instead (SPEC §11).
@@ -376,7 +396,7 @@ class HostReader {
     const { exact } = number;
     const most = this.budget.budgets.numberBits;
     if (!exact || (bitLength(exact.numerator) <= most && bitLength(exact.denominator) <= most)) {
-      return madeByTreadle(number);
+      return this.made(number);
     }
     return new Refusal(
       `the host's number ${valueText(number)} is past the number budget of ${grouped(most)} bits`,

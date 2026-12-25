@@ -5,8 +5,7 @@ import type { Evaluation } from "./evaluation.ts";
 import { Evaluator } from "./evaluator.ts";
 import { readyBinding } from "./fields.ts";
 import { withinHostStack } from "./host-stack.ts";
-import { fromHost, quantityOf } from "./import.ts";
-import { instantValue } from "./instants.ts";
+import { color, fromHost, instant, quantityOf, tagged } from "./import.ts";
 import { demandedOf, demandsOn } from "./key-rules.ts";
 import { Meet } from "./meet.ts";
 import { clipped } from "./message-text.ts";
@@ -16,6 +15,7 @@ import { readDocument } from "./parser.ts";
 import { rangeKind } from "./scalar-meet.ts";
 import type { Scope } from "./scope.ts";
 import type { Fragment } from "./source.ts";
+import { canonicalText } from "./tags.ts";
 import { type LoadOptions, load } from "./treadle.ts";
 import { type HostFunction, itemAt, madeByTreadle, type Value, type WrittenBody, writtenBodyOf } from "./value.ts";
 
@@ -53,7 +53,7 @@ interface JSONAnswersOptions {
   readonly budgets?: Partial<Budgets>;
 }
 
-/** Answers given as JSON, read by their contracts as the conformance suite writes them (SPEC §13): a number written with a fraction or an exponent a float, a number an instant, `{ value, unit }` a quantity, and a function's answers rows of its calls; an object as `orderedJSON` reads it keeps its members' order (SPEC §12.6). */
+/** Answers given as JSON, read by their contracts as the conformance suite writes them (SPEC §13): a number written with a fraction or an exponent a float, a number an instant, a string a colour, `{ value, unit }` a quantity, and a function's answers rows of its calls; an object as `orderedJSON` reads it keeps its members' order (SPEC §12.6). */
 export function answersFromJSON(
   json: JSONMembers,
   declarations: Declarations,
@@ -110,7 +110,13 @@ class JSONAnswers {
         this.wantsInstant(shape) &&
         !this.admits(shape, integerValue(BigInt(Math.trunc(number)))) &&
         !this.admits(shape, floatValue(number));
-      return instantOnly ? instantValue(number) : handedNumber(given);
+      return instantOnly ? instant(number) : handedNumber(given);
+    }
+    if (typeof given === "string") {
+      // A string where the contract asks for a tag's values, admitting no string, is the value it writes, read as a payload of the tag is.
+      const tags = this.tagsAsked(shape);
+      if (tags.length === 0 || this.admits(shape!, { kind: "string", value: given })) return given;
+      return this.taggedOf(tags, given);
     }
     if (given === null || typeof given !== "object" || level >= this.budget.budgets.depth) return given;
     if (Array.isArray(given)) {
@@ -177,6 +183,27 @@ class JSONAnswers {
       (part) =>
         (part.kind === "type" && part.name === "instant") || (part.kind === "range" && rangeKind(part) === "instant"),
     );
+  }
+
+  /** The tags whose values `shape` asks for, a colour's or a host's, in the order it writes them. */
+  private tagsAsked(shape: Value | undefined): string[] {
+    const tags: string[] = [];
+    this.asks(shape, (part) => {
+      if (part.kind === "type" && (part.name === "color" || Object.hasOwn(this.declarations.tags, part.name))) {
+        tags.push(part.name);
+      }
+      return false;
+    });
+    return tags;
+  }
+
+  /** The value `given` writes as a payload of the first of `tags` it is one of; refused, as a colour, where it is none. */
+  private taggedOf(tags: readonly string[], given: string): unknown {
+    for (const tag of tags) {
+      const text = canonicalText(tag, given, this.declarations.tags);
+      if (typeof text === "string") return tag === "color" ? color(text) : tagged(tag, text);
+    }
+    return tags.includes("color") ? color(given) : given;
   }
 
   /** A measure's quantities, admitting no struct (SPEC §13). */

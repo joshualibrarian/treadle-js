@@ -356,6 +356,9 @@ export class RunMemory {
         return `${role}z;`;
       case "instant":
         return `${role}i${value.ms};`;
+      case "tagged":
+        if (value.text.length > LONGEST_STRING_KEY) break;
+        return `${role}c${value.tag}.${value.text.length}:${value.text};`;
       case "key":
         return value.terms
           ? `${role}u${value.key.length}:${value.key};`

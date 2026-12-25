@@ -18,9 +18,9 @@ test("every code in the vocabulary is one the conformance suite reports, and the
 });
 
 test("an error formats on one line, its code first, then its place where it has one", () => {
-  const errors = verify(load([{ name: "kitchen", source: "serves: 4\nserves: 5" }]));
+  const errors = verify(load([{ name: "kitchen", source: "serves = 4\nserves = 5" }]));
   assert.deepEqual(errors.map(formatError), [
-    "duplicate-name: kitchen:2:1: `serves` is written twice in one literal — write its fields in the first",
+    "duplicate-name: kitchen:2:1: `serves` is edited twice in one literal — keep one edit",
   ]);
   // A budget exhausted by evaluation, and a missing @schema, belong to the whole load (SPEC §12.2).
   const expensive = loadOf([["main", 'x: { for i in 1..100000 { ("k${i}"): i } }\n']], { budgets: { steps: 1000 } });
@@ -152,14 +152,16 @@ test("a pattern's refusal is the character it refuses where the payload is the s
   assert.deepEqual(refusedAt(interpolated), [interpolated.indexOf("pattern`"), interpolated.length], "interpolated");
 });
 
-test("a name written twice is said at its second key, past any sigil", () => {
-  const source = 'x: { a: 1, a: 2, #d: 1, #d: 2, @n: 1, @n: 2, "q r": 1, "q r": 2, ("s"): 1, ("s"): 2 }';
-  const keys = verify(loadOne(source)).map(({ code, span }) => `${code} ${source.slice(span.start, span.end)}`);
-  assert.deepEqual(keys, [
-    "duplicate-name a",
-    "duplicate-name d",
-    "duplicate-name n",
-    'duplicate-name "q r"',
-    'duplicate-name ("s")',
+test("two edits of one field in one literal are said at the later, naming the earlier", () => {
+  const source = 'x: { a = 1, a = 2, @n = 1, @n = 2, "q r" = 1, "q r" = 2, ("s") = 1, ("s") = 2 }';
+  const text = ({ start, end }: { start: number; end: number }) => source.slice(start, end);
+  const said = verify(loadOne(source)).map(({ code, span, related }) =>
+    [code, text(span), ...(related ?? []).map((note) => text(note.span))].join(" | "),
+  );
+  assert.deepEqual(said, [
+    "duplicate-name | a = 2 | a = 1",
+    "duplicate-name | @n = 2 | @n = 1",
+    'duplicate-name | "q r" = 2 | "q r" = 1',
+    'duplicate-name | ("s") = 2 | ("s") = 1',
   ]);
 });

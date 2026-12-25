@@ -11,6 +11,7 @@ import {
   type Binding,
   ClaimFields,
   type ContainerReader,
+  type Contribution,
   type Definition,
   definitionStep,
   describesOnly,
@@ -21,6 +22,7 @@ import {
   fixesPlace,
   isDefinition,
   judgedByNoShape,
+  literalWithin,
   loadOrder,
   type Operand,
   type Path,
@@ -41,11 +43,18 @@ import { admits, isShaped, keyRulesClaiming } from "./key-rules.ts";
 import type { Meet } from "./meet.ts";
 import type { LaterEntry } from "./meet-context.ts";
 import type { LoadMeetOptions } from "./meets.ts";
+import { quoted } from "./message-text.ts";
 import type { Place } from "./place.ts";
 import { type Binds, lookupDefinition, readAsClaim, relocated, type Scope } from "./scope.ts";
 import { noPlace, placedIn, type Span, spanKey } from "./source.ts";
 import type { Aside } from "./sweep.ts";
-import { decidesFields, describedExpr, meetOperands, namesReadOutsideLiterals } from "./syntax.ts";
+import {
+  decidesFields,
+  describedExpr,
+  meetOperands,
+  namesReadFromOutside,
+  namesReadOutsideLiterals,
+} from "./syntax.ts";
 import {
   annotationKeys,
   BOTTOM,
@@ -106,6 +115,8 @@ export interface Gathered {
   readonly beneath: boolean;
   /** A key rule's shape, part of the shape that gives the field: it orders a claim's fields first (SPEC §3.7). */
   readonly rule: boolean;
+  /** The entry of its field it is written in, among the entries of that name in one literal (SPEC §2.2). */
+  readonly contribution?: Contribution;
 }
 
 /** What a chain's terms come to: their value, none where they write only annotations, each one's value as read, and the last operand that edits the field, where one does. */
@@ -226,6 +237,8 @@ export class Fold {
   private readonly readBeneathEdits = new WeakMap<Expr, WeakMap<Scope, Value>>();
   /** The fields a fold met a ⊥ an operand held already. */
   private readonly givenBottom = new WeakSet<Binding>();
+  /** The base's fields a gather holds as the base has them. */
+  private readonly basesHeld = new WeakSet<Binding>();
   /** The chain of each field a claim holds as it is given. */
   private readonly heldChains = new WeakMap<Binding, Operand[]>();
   /** The slot each shape's field read already is in every claim that holds it unanswered. */
@@ -236,6 +249,12 @@ export class Fold {
   private readonly shapesHeld = new WeakMap<ReadonlyMap<string, Binding>, readonly ReadonlyMap<string, Binding>[]>();
 
   constructor(private readonly evaluator: Evaluator) {}
+
+  /** @internal The fields of the shapes the composition with `fields` holds, at any depth, as this load's gathers or its
+   *  base's made it. */
+  shapesHeldBy(fields: ReadonlyMap<string, Binding>): readonly ReadonlyMap<string, Binding>[] | undefined {
+    return this.shapesHeld.get(fields) ?? this.evaluator.base?.shapesHeldBy(fields);
+  }
 
   /** @internal A field's value from its chain, each operand read where it is written (SPEC §2.7). */
   fold(field: Binding, meet?: Meet): Value {
@@ -261,6 +280,60 @@ export class Fold {
         : read;
     const said = [{ span: entry.span, ...this.annotationsOf(annotations, entry) }];
     return this.described(field, value, { said, ownText: writtenIn([entry.expr]), held: [] });
+  }
+
+  /** `chain` with each literal's entries of the field in no order: those of the entry that edits it first, where the first of them is, so what it replaces lies beneath it and the rest meet the replacement; where entries of one literal both edit it, the later's edit is ⊥ (`duplicate-name`) and replaces nothing (SPEC §2.2, §9). */
+  private literalsUnordered<E extends Operand | { value: Value; span: Span }>(
+    chain: readonly E[],
+    path: Path,
+  ): readonly E[] {
+    let literals: Map<object, E[]> | undefined;
+    let edits = false;
+    for (const entry of chain) {
+      const of = contributionOf(entry);
+      if (!of) continue;
+      literals ??= new Map();
+      getOrCreate(literals, of.literal, () => []).push(entry);
+      edits ||= isEdit(entry);
+    }
+    if (!literals || !edits) return chain;
+    const reordered = new Map<object, E[]>();
+    for (const [literal, own] of literals) {
+      const entryOf = (entry: E): object => contributionOf(entry)!.entry;
+      const editors = [...new Set(own.filter(isEdit).map(entryOf))];
+      if (!editors.length) continue;
+      const [first, ...later] = editors;
+      const kept = own.find((entry) => isEdit(entry) && entryOf(entry) === first)!;
+      const ordered = [
+        ...editors.flatMap((editor) => own.filter((entry) => entryOf(entry) === editor)),
+        ...own.filter((entry) => !editors.includes(entryOf(entry))),
+      ].map((entry) => (isEdit(entry) && later.includes(entryOf(entry)) ? this.editedTwice(entry, kept, path) : entry));
+      if (ordered.some((entry, i) => entry !== own[i])) reordered.set(literal, ordered);
+    }
+    if (!reordered.size) return chain;
+    const placed = new Set<object>();
+    return chain.flatMap((entry) => {
+      const literal = contributionOf(entry)?.literal;
+      const ordered = literal && reordered.get(literal);
+      if (!ordered) return [entry];
+      if (placed.has(literal)) return [];
+      placed.add(literal);
+      return ordered;
+    });
+  }
+
+  /** `edit`, a second edit of its field in one literal beside `kept`, said and read as ⊥ (SPEC §2.2, §9). */
+  private editedTwice<E extends Operand | { value: Value; span: Span }>(edit: E, kept: E, path: Path): E {
+    const name = pathText(path.slice(path.at(-2) === ANNOTATIONS ? -2 : -1));
+    this.evaluator.within({ path }, () =>
+      this.evaluator.fail(
+        "duplicate-name",
+        `${quoted(name)} is edited twice in one literal — keep one edit`,
+        edit.span,
+        [{ message: "the other edit", span: kept.span }],
+      ),
+    );
+    return { ...edit, expr: { kind: "error", span: edit.span } };
   }
 
   /** One field met in, its own chain, read directly (SPEC §3.5). */
@@ -315,15 +388,13 @@ export class Fold {
   /** What `entries` give, one chain cut at each edit, each entry's description describing the field after what was said `before` (SPEC §3.3, §4.4, §9). */
   private folded(
     field: Binding,
-    entries: readonly (Operand | { value: Value; span: Span })[],
+    chain: readonly (Operand | { value: Value; span: Span })[],
     { before, meet }: { before?: Omit<Said, "span">; meet?: Meet },
   ): Value {
     const evaluator = this.evaluator;
     const path = pathOf(field);
+    const entries = this.literalsUnordered(chain, path);
     const keeps = field.slot === true || !entries.some((entry) => "kind" in entry && givesData(entry));
-    const said = withoutMeetsBeforeOtherKinds(
-      entries.map((entry) => ({ span: entry.span, ...this.saidBy(entry, keeps) })),
-    );
     let edits = entries.length;
     while (edits > 0 && !isEdit(entries[edits - 1]!)) edits--;
     const terms = entries.flatMap((entry, index) => termsOf(entry, field.place, { cut: index < edits }));
@@ -343,6 +414,10 @@ export class Fold {
       terms.some(isRuleTerm) ? this.ruled(field, entries, terms, how) : this.cut(terms, how),
     );
     if (folded.given) this.givenBottom.add(field);
+    // What each operand says is read once the fold has read it, so a shape's field read first is described too (SPEC §4.4).
+    const said = withoutMeetsBeforeOtherKinds(
+      entries.map((entry) => ({ span: entry.span, ...this.saidBy(entry, keeps) })),
+    );
     const { edited } = folded;
     // A container an edit gives is described anew; any other value keeps what was said of the field (SPEC §4.4, §9).
     const anew = edited?.anew === true;
@@ -899,11 +974,13 @@ export class Fold {
     return this.gather(
       structs.map(({ index, value, beneath, given }) => {
         const term = reading.terms[index];
+        const contribution = term?.entry?.contribution;
         return {
           value: value as StructValue,
           written: !given && term?.kind === "written" && term.expr.kind === "struct",
           beneath,
           rule: isRuleTerm(term),
+          ...(contribution ? { contribution } : {}),
         };
       }),
       [...reading.where],
@@ -1022,7 +1099,7 @@ export class Fold {
       this.holdSlots(fields, adding);
     } else if (!terms.some(({ beneath, rule }) => beneath || rule)) {
       const held = terms.flatMap(({ value, written }) =>
-        written ? [] : [value.fields, ...(this.shapesHeld.get(value.fields) ?? [])],
+        written ? [] : [value.fields, ...(this.shapesHeldBy(value.fields) ?? [])],
       );
       if (held.length) this.shapesHeld.set(fields, held);
     }
@@ -1037,7 +1114,7 @@ export class Fold {
       const shapes = value.role === "claim" ? claimShapes(value) : written ? [] : [value];
       for (const shape of shapes) {
         if (value.role === "claim") held.add(shape.fields);
-        for (const fields of this.shapesHeld.get(shape.fields) ?? []) held.add(fields);
+        for (const fields of this.shapesHeldBy(shape.fields) ?? []) held.add(fields);
       }
     }
     const named = new Set<ReadonlyMap<string, Binding>>();
@@ -1184,7 +1261,37 @@ export class Fold {
       this.setAside({ meet }, at, beside);
       return malformed;
     }
-    return this.made(key, naming, operands, ruling, gathering);
+    return (!ruling && this.fromBase(key, operands, gathering)) || this.made(key, naming, operands, ruling, gathering);
+  }
+
+  /** The base's field where this one is, where the base writes it as this load does, no key rule claims it and its text
+   *  reads no name from outside it: the base's value itself, read once. */
+  private fromBase(
+    key: string,
+    operands: readonly Operand[],
+    { container, path, role, definition, generated }: Gathering,
+  ): Binding | undefined {
+    const { base } = this.evaluator;
+    if (!base || definition || generated) return undefined;
+    const at = fieldPath(path, key, container);
+    if (at.at(-1) !== key) return undefined;
+    const held = base.fieldAt(at, role);
+    if (held?.state !== "done" || held.readInContainer || held.chain.length !== operands.length) return undefined;
+    const alike = operands.every((mine, index) => {
+      const theirs = held.chain[index]!;
+      return (
+        mine.kind === "written" &&
+        theirs.kind === "written" &&
+        mine.expr === theirs.expr &&
+        !mine.edit === !theirs.edit &&
+        !mine.malformed === !theirs.malformed &&
+        mine.shape === theirs.shape &&
+        readsNothingOutside(mine.expr)
+      );
+    });
+    if (!alike) return undefined;
+    this.basesHeld.add(held);
+    return held;
   }
 
   /** The key rules of a gather that claim `key`: none where only annotations, or malformed entries, name it (SPEC §4.2). */
@@ -1239,12 +1346,17 @@ export class Fold {
       naming.length === 1 && !ruling ? [naming[0]!.term] : inChainOrder(order, [...named.keys(), ...ruled.keys()]);
     for (const term of terms) {
       const beneath = term.beneath ? true : undefined;
+      // The entries of `key` in blocks of one name in one literal are of one literal too (SPEC §2.2).
+      const of = term.contribution;
+      const contribution = of && { literal: literalWithin(of.literal, key), entry: of.entry };
       for (const { field } of named.get(term) ?? []) {
         if (term.written || ownText?.(field)) {
-          for (const operand of field.chain) operands.push(spliced(operand, field, term.value, container, beneath));
+          for (const operand of field.chain)
+            operands.push(spliced(operand, field, term.value, container, { beneath, contribution }));
           continue;
         }
         operands.push({
+          ...(contribution ? { contribution } : {}),
           kind: term.value.role === "vocabulary" ? "template" : "handed",
           field,
           home: term.value,
@@ -1347,7 +1459,7 @@ export class Fold {
   /** Whether a gather holds `child` as it was made before it: the one field `naming` met in, or the slot that field is wherever it is held. */
   private madeBefore(child: Binding, naming: readonly Naming[]): boolean {
     const { field } = naming[0]!;
-    return child === field || child === this.slots.get(field);
+    return child === field || child === this.slots.get(field) || this.basesHeld.has(child);
   }
 
   /** A shape's field a container holds as the shape gives it, a slot no claim answered: one slot in every claim that holds it, where the shape's field is read already, at the shape's path; else the container's own, at `path`, where its text is read (SPEC §3.5, §4.3, §12.2). */
@@ -1806,6 +1918,12 @@ interface ChainSideOf {
 }
 
 /** The side `sides` from `from` to `to` make, met into `value`: one of them as it is, else what they met to, handed on as given. */
+/** Whether `expr` reads no name from outside its text. */
+function readsNothingOutside(expr: Expr): boolean {
+  const { fields, definitions } = namesReadFromOutside(expr);
+  return fields.size === 0 && definitions.size === 0;
+}
+
 function sideOver(sides: readonly ChainSideOf[], from: number, to: number, value: Value): ChainSideOf {
   const first = sides[from]!;
   if (from === to) return { ...first, value };
@@ -1863,6 +1981,10 @@ function computedFromMissing(terms: readonly Term[], live: readonly ChainSideOf[
 /** Whether a term is a key rule's shape (SPEC §4.2). */
 const isRuleTerm = (term: Term | undefined): boolean =>
   term?.kind === "given" && (term.entry?.kind === "rule" || term.entry?.judges === true);
+
+/** The entry of its name in one literal an entry is, where it is written in one (SPEC §2.2). */
+const contributionOf = (entry: Operand | { value: Value; span: Span }): Contribution | undefined =>
+  "kind" in entry ? entry.contribution : undefined;
 
 /** Whether an entry is a written operand that edits its field (SPEC §9). */
 const isEdit = (entry: Operand | { value: Value; span: Span }): boolean =>
@@ -2050,13 +2172,20 @@ function laterEntry(terms: readonly Term[], left: ChainSide, right: ChainSide): 
   return handsEdit ? "handed-edit" : "none";
 }
 
-/** Whether two sides are separate entries where different entries write them, as literals: an edit of the later would replace the earlier (SPEC §9). */
+/** Whether two sides are separate entries where different entries of different literals write them, as literals: an edit of the later would replace the earlier (SPEC §2.2, §9). */
 function separate(terms: readonly Term[], left: ChainSide, right: ChainSide): boolean {
   const entriesOf = (side: ChainSide): Set<WrittenOperand | undefined> =>
     new Set(terms.slice(side.from, side.to + 1).map((term) => (isLiteralTerm(term) ? term.entry : undefined)));
   const [earlier, later] = [entriesOf(left), entriesOf(right)];
-  return ![...earlier, ...later].includes(undefined) && ![...later].some((entry) => earlier.has(entry));
+  if ([...earlier, ...later].includes(undefined)) return false;
+  return ![...later].some((entry) => [...earlier].some((other) => other === entry || siblings(other!, entry!)));
 }
+
+/** Whether two operands are written by different entries of one name in one literal, which replace nothing of each other (SPEC §2.2, §9). */
+const siblings = (one: Operand, other: Operand): boolean =>
+  one.contribution !== undefined &&
+  one.contribution.literal === other.contribution?.literal &&
+  one.contribution.entry !== other.contribution.entry;
 
 /** Whether a term is a literal one of a field's entries writes: what an edit of that entry would replace (SPEC §9). */
 const isLiteralTerm = (term: Term): term is WrittenTerm & { entry: WrittenOperand } =>
@@ -2153,18 +2282,19 @@ function spliced(
   field: Binding,
   home: KeyedValue,
   landed: KeyedValue,
-  beneath: true | undefined,
+  { beneath, contribution }: { beneath: true | undefined; contribution: Contribution | undefined },
 ): Operand {
+  const within = contribution ? { contribution } : {};
   if (operand.kind === "written") {
-    if (!field.readInContainer && !beneath) return operand;
+    if (!field.readInContainer && !beneath && !contribution) return operand;
     const scope = field.readInContainer
       ? relocated(operand.scope, home.fields, landed, { atPlace: field.shape === undefined })
       : operand.scope;
-    return { ...operand, scope, beneath: beneath ?? operand.beneath };
+    return { ...operand, scope, beneath: beneath ?? operand.beneath, ...within };
   }
   const lands = operand.landed === home || (operand.kind === "template" && !operand.landed && landed.role === "claim");
-  if (!lands && !beneath) return operand;
-  return { ...operand, ...(lands ? { landed } : {}), beneath: beneath ?? operand.beneath };
+  if (!lands && !beneath && !contribution) return operand;
+  return { ...operand, ...(lands ? { landed } : {}), beneath: beneath ?? operand.beneath, ...within };
 }
 
 /** The shapes a gather's containers are or met, each once, in chain order: what closes a claim, and orders its fields first (SPEC §3.3, §3.7). */

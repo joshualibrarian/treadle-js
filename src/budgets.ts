@@ -85,8 +85,8 @@ const tallyOf = (budgets: Budgets): Tally => ({ budgets, steps: 0, fieldsMade: 0
 
 /** One load's or run's spending against its `Budgets`: the first check that fails exhausts it for good, so evaluation unwinds and the reason is reported once. */
 export class Budget implements BudgetSpent, NumberBudget {
-  /** @internal Where a key rule's pattern keeps what it answered of each name, for what spends this budget: a load's and
-   *  its runs' memory (`LoadMemory.patternAnswers`), so a load spends the same whatever was loaded before it. */
+  /** @internal Where a pattern keeps what it answered of each subject, for what spends this budget: a load's and its
+   *  runs' memory (`LoadMemory.patternAnswers`), so a load spends the same whatever was loaded before it. */
   answers?: WeakMap<object, Map<string, boolean>>;
   private reason?: TreadleError;
   private tally: Tally;
@@ -163,21 +163,21 @@ export class Budget implements BudgetSpent, NumberBudget {
   }
 
   spendSteps(count: number): boolean {
-    if (this.exhausted) return false;
+    if (this.reason) return false;
     this.tally.steps += count;
-    if (this.tally.steps <= this.budgets.steps) return true;
+    if (this.tally.steps <= this.tally.budgets.steps) return true;
     return this.exhaust("budget-steps", `evaluation took more than ${counted(this.budgets.steps, "step")}`);
   }
 
   spendField(): boolean {
-    if (this.exhausted) return false;
-    if (++this.tally.fieldsMade <= this.budgets.fields) return true;
+    if (this.reason) return false;
+    if (++this.tally.fieldsMade <= this.tally.budgets.fields) return true;
     return this.exhaust("budget-fields", `${this.spender} made more than ${counted(this.budgets.fields, "field")}`);
   }
 
   allowsString(length: number): boolean {
-    if (this.exhausted) return false;
-    if (length <= this.budgets.stringLength) return true;
+    if (this.reason) return false;
+    if (length <= this.tally.budgets.stringLength) return true;
     return this.exhaust(
       "budget-string-length",
       `a string would be longer than ${counted(this.budgets.stringLength, "UTF-16 code unit")}`,
@@ -185,21 +185,21 @@ export class Budget implements BudgetSpent, NumberBudget {
   }
 
   allowsUnitPower(power: number): boolean {
-    if (this.exhausted) return false;
-    if (Math.abs(power) <= this.budgets.numberBits) return true;
+    if (this.reason) return false;
+    if (Math.abs(power) <= this.tally.budgets.numberBits) return true;
     return this.exhaust("budget-number-bits", `a unit's power is past ${grouped(this.budgets.numberBits)}`);
   }
 
   allowsBits(count: bigint): boolean {
-    if (this.exhausted) return false;
-    if (count <= BigInt(this.budgets.numberBits)) return true;
+    if (this.reason) return false;
+    if (count <= BigInt(this.tally.budgets.numberBits)) return true;
     return this.exhaustNumberBits();
   }
 
   allowsExactNumber(numerator: bigint, denominator: bigint): boolean {
-    if (this.exhausted) return false;
+    if (this.reason) return false;
     const magnitude = numerator < 0n ? -numerator : numerator;
-    const bits = BigInt(this.budgets.numberBits);
+    const bits = BigInt(this.tally.budgets.numberBits);
     if (magnitude >> bits === 0n && denominator >> bits === 0n) return true;
     return this.exhaustNumberBits();
   }
@@ -211,8 +211,8 @@ export class Budget implements BudgetSpent, NumberBudget {
 
   /** Decided from the digit count alone, before the literal's value is built. */
   allowsLiteralDigits(digits: number): boolean {
-    if (this.exhausted) return false;
-    if (digits <= Math.floor(this.budgets.numberBits * Math.log10(2)) + 1) return true;
+    if (this.reason) return false;
+    if (digits <= Math.floor(this.tally.budgets.numberBits * Math.log10(2)) + 1) return true;
     return this.exhaust(
       "budget-number-bits",
       `a number literal of ${counted(digits, "digit")} is past the number budget of ${counted(this.budgets.numberBits, "bit")}`,
@@ -220,8 +220,8 @@ export class Budget implements BudgetSpent, NumberBudget {
   }
 
   allowsDepth(depth: number): boolean {
-    if (this.exhausted) return false;
-    if (depth <= this.budgets.depth + EVALUATION_DEPTH_MARGIN) return true;
+    if (this.reason) return false;
+    if (depth <= this.tally.budgets.depth + EVALUATION_DEPTH_MARGIN) return true;
     return this.exhaust("budget-depth", `evaluation nests deeper than ${counted(this.budgets.depth, "level")}`);
   }
 }

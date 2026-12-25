@@ -15,7 +15,8 @@ export class TokenCursor {
 
   /** The token at raw `index`, the end past the last. */
   tokenAt(index: number): Token {
-    return this.tokens[Math.min(index, this.tokens.length - 1)]!;
+    const { tokens } = this;
+    return tokens[index < tokens.length ? index : tokens.length - 1]!;
   }
 
   kindAt(index: number): TokenKind {
@@ -61,6 +62,7 @@ export class TokenCursor {
   }
 
   peek(offset = 0): Token {
+    if (offset === 0 && this.newlinesIgnored === 0) return this.tokenAt(this.position);
     let index = this.position;
     for (;;) {
       let token = this.tokenAt(index);
@@ -123,7 +125,8 @@ export function matchBrackets(tokens: readonly Token[]): { closerAt: Int32Array;
   const openerAt = new Int32Array(tokens.length).fill(-1);
   const open: number[] = [];
   const openOfKind = new Map<TokenKind, number>();
-  for (const [index, token] of tokens.entries()) {
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index]!;
     if (token.kind === "(" || token.kind === "[" || token.kind === "{") {
       open.push(index);
       openOfKind.set(token.kind, (openOfKind.get(token.kind) ?? 0) + 1);
