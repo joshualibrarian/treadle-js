@@ -1,4 +1,11 @@
-import { answers, awaitsAnswer, holdsBottom, markBottomHeld, suppliesItself, takeDefault } from "./answers.ts";
+import {
+  armedRequirements,
+  awaitsAnswer,
+  holdsBottom,
+  markBottomHeld,
+  suppliesItself,
+  takeDefault,
+} from "./answers.ts";
 import { ungrouped } from "./ast.ts";
 import type { Budget } from "./budgets.ts";
 import { getOrCreate } from "./collections.ts";
@@ -29,7 +36,7 @@ import {
   type WrittenOperand,
   writtenOperands,
 } from "./fields.ts";
-import { armsNothing, closedShapeRefusal, refusedByShapes, testPattern } from "./key-rules.ts";
+import { closedShapeRefusal, refusedByShapes, testPattern } from "./key-rules.ts";
 import { keyText, quoted } from "./message-text.ts";
 import { noPlace, type Span, spanKey, writtenInFragment } from "./source.ts";
 import { describedExpr, namesRead, readsNameOutsideLiterals } from "./syntax.ts";
@@ -875,12 +882,6 @@ function readThroughFunctions(
 }
 
 const requiredShape = (rule: Requirement): Value => peeked(rule.shape);
-
-/** The rules `struct` arms: each that is no ⊥, whose field holds an answer (SPEC §4.3). */
-const armedRequirements = (struct: StructValue): Requirement[] =>
-  (struct.requirements ?? []).filter(
-    (rule) => !armsNothing(rule, struct) && answers(struct.fields.get(rule.whenPresent)?.value),
-  );
 
 /** Reports what armed requirements demand beyond what the container's shapes demand, each field once (SPEC §4.3). */
 function reportUnmetRequirements(value: StructValue, path: Path, span: () => Span, say: SayDemand): void {

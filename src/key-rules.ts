@@ -26,10 +26,9 @@ import {
 } from "./value.ts";
 import { pathText, valueText } from "./value-text.ts";
 
-/** Whether a conditional requirement is ⊥, arming nothing: `claim`'s shapes do not declare the field it names, or each field it requires (SPEC §4.3). */
-export function armsNothing(rule: Requirement, claim: KeyedValue): boolean {
-  const shapes = claimShapes(claim);
-  const declared = (name: string): boolean => shapes.some((shape) => shape.fields.has(name));
+/** Whether a conditional requirement is ⊥, arming nothing: `container`'s shapes do not declare the field it names, or each field it requires (SPEC §4.3). */
+export function armsNothing(rule: Requirement, container: KeyedValue): boolean {
+  const declared = (name: string): boolean => shapeNames(container, name);
   const body = peeked(rule.shape);
   return !declared(rule.whenPresent) || (body.kind === "struct" && ![...body.fields.keys()].every(declared));
 }

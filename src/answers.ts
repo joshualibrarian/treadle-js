@@ -8,9 +8,11 @@ import {
   fieldPath,
   type Path,
   pathTo,
+  type Requirement,
   writtenOnlyByMalformedEntries,
 } from "./fields.ts";
 import { nestedTooDeep, withinHostStack } from "./host-stack.ts";
+import { armsNothing } from "./key-rules.ts";
 import { noPlace } from "./source.ts";
 import {
   type Arm,
@@ -25,7 +27,9 @@ import {
   itemsOf,
   type KeyedValue,
   madeByTreadle,
+  peeked,
   roleOf,
+  type StructValue,
   type Value,
   type ValueOf,
 } from "./value.ts";
@@ -257,7 +261,8 @@ export function answers(value: Value | undefined, answering = new Answering()): 
       if (value.role !== "vocabulary" && !value.writtenEmpty) return true;
       return answering.once(value, () =>
         value.writtenEmpty
-          ? demandsAnswered(value, answering) && [...(value.required ?? [])].every((key) => value.fields.has(key))
+          ? demandsAnswered(value, answering) &&
+            [...demanded(value, answeringField(answering))].every((key) => value.fields.has(key))
           : value.fields.size > 0 && holdsAnswers(value, answering),
       );
     default:
@@ -266,23 +271,53 @@ export function answers(value: Value | undefined, answering = new Answering()): 
 }
 
 function holdsAnswers(value: KeyedValue, answering: Answering): boolean {
+  const required = demanded(value, answeringField(answering));
   let holdsOne = false;
   for (const [key, binding] of value.fields) {
     const held = binding.value ?? answering.read?.(binding);
     if (answers(held, answering) || failed(held)) holdsOne = true;
-    else if (value.required?.has(key)) return false;
+    else if (required.has(key)) return false;
   }
   return holdsOne;
 }
 
 function demandsAnswered(value: KeyedValue, answering: Answering): boolean {
+  const required = demanded(value, answeringField(answering));
   for (const [key, binding] of value.fields) {
-    if (!value.required?.has(key)) continue;
+    if (!required.has(key)) continue;
     const held = binding.value ?? answering.read?.(binding);
     if (!answers(held, answering) && !failed(held)) return false;
   }
   return true;
 }
+
+const NONE_REQUIRED: ReadonlySet<string> = new Set();
+
+/** Whether a field holds what arms a requirement. */
+type Arming = (field: Binding | undefined) => boolean;
+
+const answeringField =
+  (answering: Answering): Arming =>
+  (field) =>
+    answers(field && (field.value ?? answering.read?.(field)), answering);
+
+/** The fields `value` demands: those its shapes require, and those each requirement it arms requires (SPEC §4.3). */
+function demanded(value: KeyedValue, arms: Arming): ReadonlySet<string> {
+  if (value.kind !== "struct" || !value.requirements?.length) return value.required ?? NONE_REQUIRED;
+  const required = new Set(value.required);
+  for (const rule of armedRequirements(value, arms)) {
+    const body = peeked(rule.shape);
+    if (body.kind === "struct") for (const key of body.required ?? []) required.add(key);
+  }
+  return required;
+}
+
+/** The requirements `struct` arms: each that is no ⊥, whose field holds an answer (SPEC §4.3). */
+export const armedRequirements = (
+  struct: StructValue,
+  arms: Arming = (field) => answers(field?.value),
+): Requirement[] =>
+  (struct.requirements ?? []).filter((rule) => !armsNothing(rule, struct) && arms(struct.fields.get(rule.whenPresent)));
 
 /** Whether every claim `value` holds, as far as it is read, answers each field it demands: not where a field is still to be read, nor where a conditional requirement or what decides its fields may yet demand one (SPEC §4.3). */
 export function answersAsBuilt(value: Value): boolean {
@@ -687,10 +722,11 @@ const listIsDatum = (list: ValueOf<"list">, known: Map<Value, boolean>): boolean
 
 /** A container holding data, every field it requires data: an optional field ⊥ already is left out of it, not its container (SPEC §12.1). */
 function containerIsDatum(value: KeyedValue, known: Map<Value, boolean>): boolean {
+  const demands = demanded(value, (field) => field?.value !== undefined && isDatum(takeDefault(field.value), known));
   let holdsOne = value.writtenEmpty === true;
   for (const [key, binding] of value.fields) {
     const held = binding.value;
-    const required = value.required?.has(key) === true;
+    const required = demands.has(key);
     if (held !== undefined && ((!required && failed(held)) || isDatum(takeDefault(held), known))) holdsOne = true;
     else if (required) return false;
   }
