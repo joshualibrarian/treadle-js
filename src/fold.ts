@@ -39,7 +39,7 @@ import {
   writtenOperands,
 } from "./fields.ts";
 import type { Formulas } from "./formulas.ts";
-import { admits, isShaped, keyRulesClaiming } from "./key-rules.ts";
+import { admits, isShaped, keyRulesClaiming, shapeNames } from "./key-rules.ts";
 import type { Meet } from "./meet.ts";
 import type { LaterEntry } from "./meet-context.ts";
 import type { LoadMeetOptions } from "./meets.ts";
@@ -1195,7 +1195,10 @@ export class Fold {
     path: Path,
   ): Binding {
     const term: Gathered = { value: container, written: true, beneath: false, rule: false };
-    const rules = container.role === "claim" ? claimingRules(rulesOf([term]), key, [], this.evaluator) : undefined;
+    const rules =
+      container.role === "claim" && !shapeNames(container, key)
+        ? claimingRules(rulesOf([term]), key, [], this.evaluator)
+        : undefined;
     if (!held && !rules) return made;
     // What generators made is where its literal is in the chain: an edit replaces what comes before it, and what comes after meets it (SPEC §3.7, §9).
     const chain = [...(held?.chain ?? [])];
@@ -1294,13 +1297,13 @@ export class Fold {
     return held;
   }
 
-  /** The key rules of a gather that claim `key`: none where only annotations, or malformed entries, name it (SPEC §4.2). */
+  /** The key rules of a gather that claim `key`: none where a shape names it, or only annotations, or malformed entries, do (SPEC §4.2). */
   private claiming(
     key: string,
     naming: readonly Naming[],
     { rules, definition, generated }: Gathering,
   ): readonly GatheredRule[] | undefined {
-    if (!rules.length || definition) return undefined;
+    if (!rules.length || definition || naming.some(({ term }) => shapeNames(term.value, key))) return undefined;
     if (
       naming.every(({ field }) => field.annotationsOnly || describesOnly(field) || writtenOnlyByMalformedEntries(field))
     )

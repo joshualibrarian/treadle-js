@@ -154,13 +154,6 @@ export const decidesFieldsWhereWhole = (entry: Entry): boolean =>
 export const decidesFields = (literal: ExprOf<"struct" | "sequence">): boolean =>
   literal.kind === "struct" && literal.entries.some(decidesFieldsWhereWhole);
 
-/** The fields a literal's entries name, its computed keys left out, and its annotations unless `annotations` is false. */
-export function namedKeys(entries: readonly Entry[], { annotations = true } = {}): string[] {
-  return entries.flatMap((entry) =>
-    entry.kind === "field" && !entry.definition && (annotations || !entry.annotation) ? [entry.name] : [],
-  );
-}
-
 /** A reference to a name a document binds: not a predeclared type, and no reserved word. */
 const readsName = (expression: Expr): expression is ExprOf<"reference"> =>
   expression.kind === "reference" &&

@@ -19,7 +19,7 @@ import {
   samePath,
   writtenOnlyByMalformedEntries,
 } from "./fields.ts";
-import { demandedOf, demandsOn, keyRulesClaiming, refusedByShapes } from "./key-rules.ts";
+import { demandedOf, demandsOn, refusedByShapes, rulesClaiming } from "./key-rules.ts";
 import { Meet, MeetMemory } from "./meet.ts";
 import type { LaterEntry, MeetHooks } from "./meet-context.ts";
 import { grouped } from "./message-text.ts";
@@ -182,7 +182,7 @@ class Refuting {
   /** The ⊥ a key rule of `container` claiming `key` gives, said already: the field it types holds it too (SPEC §12.2). */
   private ruledBottom(container: KeyedValue, key: string): Value | undefined {
     const { budget, meets } = this.evaluator;
-    const ruled = keyRulesClaiming(container.keyRules, key, budget).some(
+    const ruled = rulesClaiming(container, key, budget).some(
       (rule) => rule.shape !== undefined && meets.readToCompare.shape(rule.shape)?.kind === "bottom",
     );
     return ruled ? BOTTOM : undefined;

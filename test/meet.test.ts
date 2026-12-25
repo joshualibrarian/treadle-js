@@ -100,10 +100,10 @@ test("a host's meet of a loaded value with a shape it was written against is tha
     for (const shape of ["step", "recipe"]) assertWrittenAgainst(evaluation, "pancakes", shape);
     return evaluation;
   };
-  // A field a later claim adds where a key rule's arms and a literal of the shape meet.
+  // A field a later claim adds where a key rule's arms meet what an earlier claim gave.
   assertClean(
     metAgain(
-      `${step}\n#recipe: #step & { method: { mix: { time: 5 } } }\npancakes: #recipe & { method: { mix: { note: "gently" } } }`,
+      `${step}\n#recipe: #step & { serves?: #int }\npancakes: #recipe & { method: { mix: { time: 5 } } } & { method: { mix: { note: "gently" } } }`,
       { method: { mix: { note: "gently", time: 5 } } },
     ),
   );
@@ -329,7 +329,9 @@ test("a requirement's fault the load said is not said again", () => {
 
 test("a claim's data its shape refused is not offered to the shape again", () => {
   const step = "#step: { note?: #string, time?: #int, pattern`[a-z]+`: (#step | #int) }";
-  const refused = loadOne(`${step}\n#recipe: #step & { garnish?: { stir: "x" } }\npancakes: #recipe & {}`);
+  const refused = loadOne(
+    `${step}\n#recipe: #step & { serves?: #int }\npancakes: #recipe & { garnish: { stir: "x" } }`,
+  );
   assert.deepEqual(messages(refused), [
     "pancakes.garnish: no arm of #step | #int admits { stir } — #step refuses `stir`",
   ]);
@@ -780,15 +782,15 @@ ${Array.from({ length: 20 }, (_, i) => `  p${i}: #k & { name: "P${i}" }`).join("
   });
 });
 
-test("what a shape's field gives, judged by the key rules that claim it, is judged once for every claim, and what is wrong in it is said at each", () => {
+test("what a shape's field gives is judged once for every claim, and what is wrong in it as written is said once, at the shape", () => {
   const grammar = `#assembly: { #is: "assembly", name?: _, pattern\`p[0-9]+|[a-z]+\`: #piece }
 #piece: { name: #string, size: #int, colour?: "red" | "blue" }
-#k: #assembly & { r?: { name: "R", colour: "green" } }
+#k: #assembly & { r?: #piece & { name: "R", colour: "green" } }
 `;
   const nested = `#assembly: { #is: "assembly", name?: _, pattern\`p[0-9]+|[a-z]+\`: #piece }
 #part: { #is: "part", name?: _, finish?: _, pattern\`[a-z][a-z0-9]*\`: { name?: _ } }
 #piece: *#assembly | #part
-#k: #assembly & { r?: { name: "R", a?: { name: "A" }, b?: { name: "B" } } }
+#k: #assembly & { r?: #piece & { name: "R", a?: { name: "A" }, b?: { name: "B" } } }
 `;
   const pieces = (count: number, words = grammar): Evaluation =>
     loadOf([
@@ -800,14 +802,7 @@ test("what a shape's field gives, judged by the key rules that claim it, is judg
       .filter(({ path }) => path?.includes(".r"))
       .map(({ code, path }) => `${code}@${path}`)
       .sort();
-  assert.deepEqual(said(three), [
-    "conflict@pieces.p0.r.colour",
-    "conflict@pieces.p1.r.colour",
-    "conflict@pieces.p2.r.colour",
-    "missing-required@pieces.p0.r.size",
-    "missing-required@pieces.p1.r.size",
-    "missing-required@pieces.p2.r.size",
-  ]);
+  assert.deepEqual(said(three), ["conflict@#k.r.colour"]);
   const perPiece = (pieces(6, nested).budget.stepsTaken - pieces(3, nested).budget.stepsTaken) / 3;
   assert.ok(perPiece < 60, `${perPiece} steps a piece`);
 });
@@ -820,7 +815,7 @@ test("what a kind's words give that no piece writes is judged at each piece, eve
   const pieces = (count: number): Evaluation =>
     assertClean(
       loadOf([
-        `${grammar}#k: #assembly & { r?: { name: "R", a?: { name: "A" }, b?: { name: "B" }, c?: { name: "C" } } }
+        `${grammar}#k: #assembly & { r?: #piece & { name: "R", a?: { name: "A" }, b?: { name: "B" }, c?: { name: "C" } } }
 pieces: #assembly & {
 ${Array.from({ length: count }, (_, i) => `  p${i}: #k & { name: "P${i}" }`).join("\n")}
 }
@@ -843,13 +838,13 @@ ${Array.from({ length: count }, (_, i) => `  p${i}: #k & { name: "P${i}" }`).joi
   );
   // What the load says of the words, it says at each piece that holds them (SPEC §4.3, §12.2).
   const unmet = loadMany(
-    `${grammar}#u: #assembly & { r?: { name: "R", x: 1 } }\npieces: #assembly & { p0: #u & {}, p1: #u & {} }`,
+    `${grammar}#u: #assembly & { r: #piece & { name: "R", y: _ } }\npieces: #assembly & { p0: #u & {}, p1: #u & {} }`,
   );
   assert.deepEqual(
     verify(unmet).map(({ code, path }) => [code, path]),
     [
-      ["missing-required", "pieces.p0.r.y"],
-      ["missing-required", "pieces.p1.r.y"],
+      ["missing-required", "pieces.p0.r"],
+      ["missing-required", "pieces.p1.r"],
     ],
   );
 });

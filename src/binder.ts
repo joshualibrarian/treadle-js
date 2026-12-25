@@ -59,7 +59,6 @@ import {
   holdsOnlyAnnotations,
   isLiteralConstant,
   mayWriteANameTwice,
-  namedKeys,
   namesRead,
   readsNameAnywhere,
   readsNameOutsideLiterals,
@@ -410,7 +409,7 @@ export class Binder {
     const shape = mark !== undefined;
     const { fields } = scope;
     const keyRules = shape ? this.keyRulesOf(written, scope, discoveredRules, mark) : [];
-    const sourceLiteral = { names: new Set(namedKeys(written, { annotations: false })) };
+    const sourceLiteral = {};
     for (const rule of keyRules) rule.sourceLiteral = sourceLiteral;
     // What annotations hold is a claim, even in a definition: they demand nothing, and close nothing (SPEC §4.4).
     const describes = shape && !options.annotations;
@@ -477,7 +476,7 @@ export class Binder {
           ),
         );
         if (context.discoveredRules.size) {
-          const sourceLiteral = { names: new Set(home.keys()) };
+          const sourceLiteral = {};
           const discovered = [...context.discoveredRules.values()].map((rule) => ({ ...rule, sourceLiteral }));
           whole.keyRules = [...(whole.keyRules ?? []), ...discovered];
         }

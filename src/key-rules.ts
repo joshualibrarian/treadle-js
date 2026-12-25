@@ -56,13 +56,13 @@ export function passes(predicate: KeyPredicate, key: string, budget: Budget): bo
   return predicate.kind === "excluding" ? !hit : hit;
 }
 
-/** The key rules claiming `key`: each literal's first, unless the literal names the key itself (SPEC §4.2). */
+/** The key rules claiming `key`, a field no shape names: each literal's first (SPEC §4.2). */
 export function keyRulesClaiming(rules: readonly KeyRule[] | undefined, key: string, budget: Budget): KeyRule[] {
   if (!rules?.length) return [];
   const claiming: KeyRule[] = [];
   const decided = new Set<object | undefined>();
   for (const rule of rules) {
-    if (decided.has(rule.sourceLiteral) || rule.sourceLiteral?.names.has(key)) continue;
+    if (decided.has(rule.sourceLiteral)) continue;
     if (passes(rule.predicate, key, budget)) {
       decided.add(rule.sourceLiteral);
       claiming.push(rule);
@@ -71,14 +71,26 @@ export function keyRulesClaiming(rules: readonly KeyRule[] | undefined, key: str
   return claiming;
 }
 
+/** Whether `container`, a shape, or a shape a claim met, names `key`: the field is that shape's, and no key rule's (SPEC §4.2). */
+export function shapeNames(container: KeyedValue, key: string): boolean {
+  const names = (shape: KeyedValue): boolean => {
+    const field = shape.fields.get(key);
+    return field !== undefined && !field.annotationsOnly;
+  };
+  return container.role === "claim" ? claimShapes(container).some(names) : names(container);
+}
+
+/** The key rules of `container` claiming `key`: none where a shape names it (SPEC §4.2). */
+export const rulesClaiming = (container: KeyedValue, key: string, budget: Budget): KeyRule[] =>
+  shapeNames(container, key) ? [] : keyRulesClaiming(container.keyRules, key, budget);
+
 /** Whether a key rule gives what it claims a shape. */
 export const isShaped = (rule: KeyRule): rule is ShapedKeyRule => rule.shape !== undefined;
 
 /** Whether `shapes` admit a field `key`: one is open, or one names it, or a key rule of one claims it (SPEC §4.2). */
 export function admits(shapes: readonly KeyedValue[], key: string, budget: Budget): boolean {
   return shapes.some(
-    (shape) =>
-      shape.closed !== true || shape.fields.has(key) || keyRulesClaiming(shape.keyRules, key, budget).length > 0,
+    (shape) => shape.closed !== true || shape.fields.has(key) || rulesClaiming(shape, key, budget).length > 0,
   );
 }
 
@@ -98,7 +110,7 @@ export function demandsOn(
 ): Value[] {
   const declared = shape.fields.get(key);
   const value = declared ? read(declared) : undefined;
-  const ruled = keyRulesClaiming(shape.keyRules, key, budget).map((rule) => rule.shape?.get() ?? TOP);
+  const ruled = rulesClaiming(shape, key, budget).map((rule) => rule.shape?.get() ?? TOP);
   return value ? [value, ...ruled] : ruled;
 }
 

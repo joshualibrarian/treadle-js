@@ -203,7 +203,7 @@ const SHAPES = "#A: { a?: #int }\n#B: { b?: #int }\n";
 const MUG = '#mug: { colour: "white" }\n';
 const SIZED = "#s: { n: 1..10 & 4 }\n";
 const ARMS = "#circle: { radius: #int }\n#square: { side: #int }\n#lab: { label?: #string }\n";
-const STEP = "#step: { minutes?: #int, pattern`[a-z]+`: #step | #int }\n#shaped: #step & { prep?: {} }\n";
+const STEP = "#step: { minutes?: #int, pattern`[a-z]+`: #step | #int }\n#shaped: #step & { serves?: #int }\n";
 
 /** A field's fragments at the root, and the same fragments one level down: one outcome (SPEC §2.7, §3.3). */
 const rootAndNested = (): Case[] =>

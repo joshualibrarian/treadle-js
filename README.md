@@ -9,7 +9,7 @@ treadle is four repositories:
 - [treadle-jvm](https://github.com/joshualibrarian/treadle-jvm): the Kotlin implementation for the JVM, on Maven Central as `dev.everydaythings:treadle`.
 - [heddle](https://github.com/joshualibrarian/heddle): the plugin for IntelliJ-based IDEs, listed in the IDE as **Treadle**.
 
-The language itself — what it is for, how a document is written, what one means — lives in the treadle repository: its README introduces it, its TUTORIAL.md teaches it, and its SPEC.md specifies it. A § below is a section of that specification. treadle-js is versioned with the language to the minor: treadle-js 0.10 implements treadle 0.10, and for every case in that version's conformance suite gives the value and the errors the case expects, as treadle-jvm does. Its patch number is its own.
+The language itself — what it is for, how a document is written, what one means — lives in the treadle repository: its README introduces it, its TUTORIAL.md teaches it, and its SPEC.md specifies it. A § below is a section of that specification. treadle-js is versioned with the language to the minor: treadle-js 0.11 implements treadle 0.11, and for every case in that version's conformance suite gives the value and the errors the case expects, as treadle-jvm does. Its patch number is its own.
 
 ## Try it
 

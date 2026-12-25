@@ -273,8 +273,8 @@ export interface KeyRule {
   predicate: KeyPredicate;
   shape?: Lazy;
   /** @internal Where it is written. */ span: Span;
-  /** @internal The fields the literal that wrote it names, which its own declarations govern. */
-  sourceLiteral?: { names: ReadonlySet<string> };
+  /** @internal The literal that wrote it, whose first rule a name passes decides (SPEC §4.2). */
+  sourceLiteral?: object;
   /** @internal */ readInContainer?: ContainerReader;
 }
 

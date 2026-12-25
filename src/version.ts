@@ -1,8 +1,8 @@
 /** This implementation's version. */
-export const VERSION = "0.10.0";
+export const VERSION = "0.11.0";
 
 /** The version of the treadle language this implements, as SPEC.md names it. */
-export const LANGUAGE_VERSION = "0.10";
+export const LANGUAGE_VERSION = "0.11";
 
 /** The format of the trees `parse` makes; it moves only when the tree does. */
 export const PARSE_TREE_FORMAT = 1;
