@@ -10,7 +10,7 @@ import { Meet } from "./meet.ts";
 import { counted, grouped, quoted } from "./message-text.ts";
 import { floatValue } from "./numbers.ts";
 import type { Span } from "./source.ts";
-import { BOTTOM, isKeyed, isTop, itemAt, madeByTreadle, type Value, type ValueOf } from "./value.ts";
+import { BOTTOM, declarationsOf, isKeyed, isTop, itemAt, madeByTreadle, type Value, type ValueOf } from "./value.ts";
 import { keyedText, pathText, valueText } from "./value-text.ts";
 
 /** Whether a contract declares `name` an oracle, which the host answers (SPEC §10.3). */
@@ -87,10 +87,15 @@ export class HostCheck {
     }
   }
 
-  /** The shape a contract's function gives its answer to `args`: its body, read as the contract's (SPEC §10.3). */
+  /** The shape a contract's function gives its answer to `args`: each declaration's body, read as the contract's, met (SPEC §10.3). */
   answerShape(fn: ValueOf<"function">, args: readonly Value[], at: Applying): Value {
     const written = args.map(() => at.call?.expr ?? HOST_EXPRESSION);
-    return this.evaluator.apply(fn, args, { ...at, written, shape: "open" });
+    const evaluator = this.evaluator;
+    const [first, ...rest] = declarationsOf(fn).map((declared) =>
+      evaluator.apply(declared, args, { ...at, written, shape: "open" }),
+    );
+    const { path } = evaluator.reading;
+    return rest.reduce((shape, next) => evaluator.meets.meet(shape, next, at.span, { path }), first!);
   }
 
   /** A host list's item answers to its part of the contract the first time it is read. */

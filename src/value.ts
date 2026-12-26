@@ -94,6 +94,8 @@ export type Value = (
       /** @internal What a call does where the host does not answer it. */ applies?: Applies;
       /** @internal The contract a host's function answers to, whose own function gives the shape of each answer. */
       answersTo?: ContractCheck;
+      /** @internal Each declaration a contract's parts write of it, every one holding each answer (SPEC §10.3). */
+      declarations?: readonly ValueOf<"function">[];
       /** @internal Written in a shape: the shape's, which no edit replaces. */ shaped?: true;
     }
   | {
@@ -468,6 +470,9 @@ export function sameFunction(a: ValueOf<"function">, b: ValueOf<"function">): bo
   if (written === undefined) return true;
   return written.scope.fields === writtenBodyOf(b)?.scope.fields && a.at?.fragmentIndex === b.at?.fragmentIndex;
 }
+
+/** Each declaration a contract writes of `fn`, every one holding each answer (SPEC §10.3). */
+export const declarationsOf = (fn: ValueOf<"function">): readonly ValueOf<"function">[] => fn.declarations ?? [fn];
 
 /** What a call of `fn` does: its body, its built-in, its fold, or the host's function. */
 function workOf(fn: ValueOf<"function">): unknown {

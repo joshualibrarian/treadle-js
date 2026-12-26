@@ -16,13 +16,15 @@ import {
 } from "./fields.ts";
 import { closedShapeRefusal, demandsOn } from "./key-rules.ts";
 import type { MeetContext, MeetHooks, MeetState } from "./meet-context.ts";
-import { ONLY_WRITTEN_EDITS, REPLACE_WITH_EDIT } from "./message-text.ts";
+import { counted, ONLY_WRITTEN_EDITS, REPLACE_WITH_EDIT } from "./message-text.ts";
 import { type Clash, type Later, worded } from "./placement.ts";
 import { ScalarMeet } from "./scalar-meet.ts";
+import { readByContract } from "./scope.ts";
 import { noPlace, type Span, spanKey } from "./source.ts";
 import type { Aside } from "./sweep.ts";
 import {
   BOTTOM,
+  declarationsOf,
   heldToDeclarations,
   inRole,
   isConstraint,
@@ -38,6 +40,7 @@ import {
   statesData,
   type Value,
   type ValueOf,
+  writtenBodyOf,
 } from "./value.ts";
 import { valueText } from "./value-text.ts";
 
@@ -640,9 +643,21 @@ export class Meet {
     };
   }
 
-  /** Of values that are not constraints, a function meets only `_` and itself (SPEC §7.1). */
+  /** Of values that are not constraints, a function meets only `_` and itself, and one a contract declares composes as the contract does (SPEC §7.1, §10.3). */
   private meetFunction(a: Value, b: Value, path: Path): Value {
-    if (a.kind === "function" && b.kind === "function" && sameFunction(a, b)) return a;
+    if (a.kind === "function" && b.kind === "function") {
+      if (declaredByContract(a) && declaredByContract(b)) {
+        if (a.parameters.length === b.parameters.length) return composedDeclaration(a, b);
+        return this.fail(
+          "conflict",
+          path,
+          () =>
+            `the contract declares it with ${counted(a.parameters.length, "parameter")} and with ${counted(b.parameters.length, "parameter")}`,
+          { first: a, second: b, note: "the other declaration" },
+        );
+      }
+      if (sameFunction(a, b)) return a;
+    }
     const other = a.kind === "function" ? b : a;
     const named = other.kind === "function" ? "another function" : valueText(other);
     return this.fail(
@@ -659,6 +674,21 @@ export class Meet {
 export interface HeldAside {
   path: Path;
   values: readonly Aside[];
+}
+
+/** A function a contract declares, whose body is the shape of each answer the host gives (SPEC §10.3). */
+const declaredByContract = (fn: ValueOf<"function">): boolean => {
+  const written = writtenBodyOf(fn);
+  return written !== undefined && readByContract(written.scope);
+};
+
+/** Two declarations a contract writes of one function: each answer is held to every one (SPEC §10.3). */
+function composedDeclaration(a: ValueOf<"function">, b: ValueOf<"function">): ValueOf<"function"> {
+  const declarations = [...declarationsOf(a)];
+  for (const declaration of declarationsOf(b)) {
+    if (!declarations.some((kept) => sameFunction(kept, declaration))) declarations.push(declaration);
+  }
+  return declarations.length === 1 ? a : { ...a, declarations };
 }
 
 const endsInBottom = (value: Value): boolean => value.kind === "list" && value.tail?.kind === "bottom";
