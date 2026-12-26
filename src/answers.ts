@@ -9,6 +9,7 @@ import {
   type Path,
   pathTo,
   type Requirement,
+  samePath,
   writtenOnlyByMalformedEntries,
 } from "./fields.ts";
 import { nestedTooDeep, withinHostStack } from "./host-stack.ts";
@@ -542,8 +543,7 @@ export class Taken {
     const takenArm = (disjunction: ValueOf<"disjunction">, path: Path, said: Saying | undefined): Value => {
       if (holdsBottom(disjunction)) return disjunction;
       const level = onPath.get(disjunction)!;
-      const taking: { arm: Arm; held: Value }[] = [];
-      const lacking = new Map<number, Path>();
+      const judged: { index: number; arm: Arm; held: Value; given: boolean; lacks: Path[] }[] = [];
       let givesData = false;
       for (const [index, arm] of disjunction.arms.entries()) {
         if (!givesContainer(arm.value)) continue;
@@ -554,14 +554,18 @@ export class Taken {
         const comesBack = outermost <= level || this.givingItself.has(arm.value) || suppliesItself(held);
         outermost = Math.min(outer, outermost);
         if (comesBack) continue;
-        if (isGiven(held)) {
-          taking.push({ arm, held });
-          continue;
-        }
-        givesData ||= givesSome(held);
-        const unanswered = firstLacking(held);
-        if (unanswered) lacking.set(index, unanswered);
+        const given = isGiven(held);
+        if (!given) givesData ||= givesSome(held);
+        judged.push({ index, arm, held, given, lacks: given ? [] : lackingIn(held) });
       }
+      // An arm that leaves only what every arm leaves unanswered takes as one that answers does (SPEC §3.4).
+      const beyond = lackingBeyondShared(judged.map(({ lacks }) => lacks));
+      const lacking = new Map<number, Path>();
+      const taking = judged.filter(({ index, given, lacks }, judgedIndex) => {
+        const lacksBeyond = beyond[judgedIndex];
+        if (lacksBeyond) lacking.set(index, lacksBeyond);
+        return given || (lacks.length > 0 && !lacksBeyond);
+      });
       if (defaultsOf(disjunction).length) return answering(disjunction, lacking);
       const [first] = taking;
       if (!first) {
@@ -578,6 +582,13 @@ export class Taken {
     };
     return take(given, [], saying);
   }
+}
+
+/** For each arm, the first demand it leaves unanswered that another arm does not: a demand every arm leaves unanswered chooses none of them (SPEC §3.4). */
+export function lackingBeyondShared(unanswered: readonly (readonly Path[])[]): (Path | undefined)[] {
+  const [first = [], ...rest] = unanswered;
+  const shared = first.filter((at) => rest.every((paths) => paths.some((other) => samePath(at, other))));
+  return unanswered.map((paths) => paths.find((at) => !shared.some((other) => samePath(at, other))));
 }
 
 /** A disjunction with a default, the arms that leave a demand unanswered dropped before the default decides; where every arm does, as it is (SPEC §3.4). */
@@ -626,11 +637,10 @@ const givesSome = (shape: Value): boolean =>
     ? [...shape.fields.values()].some(({ value }) => isGiven(value))
     : shape.kind === "list" && shape.items.some((item) => isGiven(itemReadSoFar(item)));
 
-/** The first field a shape demands that nothing answers. */
-function firstLacking(shape: Value): Path | undefined {
-  if (!isKeyed(shape)) return undefined;
-  for (const [key, { value }] of shape.fields) if (shape.required?.has(key) && !answers(value)) return [key];
-  return undefined;
+/** The fields a shape demands that nothing answers. */
+function lackingIn(shape: Value): Path[] {
+  if (!isKeyed(shape)) return [];
+  return [...shape.fields].flatMap(([key, { value }]) => (shape.required?.has(key) && !answers(value) ? [[key]] : []));
 }
 
 /** A shape that gives a container: a struct's, a sequence's or a list's. */

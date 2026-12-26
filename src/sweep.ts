@@ -2,6 +2,7 @@ import {
   armedRequirements,
   awaitsAnswer,
   holdsBottom,
+  lackingBeyondShared,
   markBottomHeld,
   suppliesItself,
   takeDefault,
@@ -44,6 +45,7 @@ import {
   type Arm,
   BOTTOM,
   claimShapes,
+  defaultsOf,
   isClaim,
   isConstraint,
   isKeyed,
@@ -460,15 +462,15 @@ export function settleUndecidedDisjunctions(
     settled.set(disjunction, result);
     return result;
   };
-  /** The first field an arm leaves unanswered, from the arm; undefined where it answers every demand. */
-  const firstUnanswered = (arm: Value, path: Path, span: Span): Path | undefined => {
-    if (!isClaim(arm)) return undefined;
+  /** The fields an arm leaves unanswered, each by its path from the arm; none where it answers every demand. */
+  const unansweredIn = (arm: Value, path: Path, span: Span): Path[] => {
+    if (!isClaim(arm)) return [];
     walk(arm, { path, span: () => span }, path.length);
-    let first: Path | undefined;
+    const unanswered: Path[] = [];
     reportDemands(arm, { path, span: () => span }, evaluator.budget, (_, at) => {
-      first ??= at.slice(path.length);
+      unanswered.push(at.slice(path.length));
     });
-    return first;
+    return unanswered;
   };
   // A claim's disjunction left undecided is one fault, its arms, however many fields hold it; what shapes give each claim that takes it is that claim's (SPEC §3.4, §12.2).
   const undecidedAmong = (
@@ -521,13 +523,20 @@ export function settleUndecidedDisjunctions(
     const lacking = new Map<number, Path>();
     const failing = new Map<number, Fault>();
     const said = new Map<Arm, TreadleError[]>();
-    const kept = disjunction.arms.filter((arm, index) => {
-      // A claim's arm whose shapes give it only what leads back to a shape it met drops (SPEC §3.4, §12.1).
-      if (isClaim(arm.value) && givesItselfAgain(arm.value)) return false;
-      const read = evaluator.errors.taken(() => firstUnanswered(arm.value, path, span));
+    const unanswered = new Map<Arm, Path[]>();
+    // A claim's arm whose shapes give it only what leads back to a shape it met drops (SPEC §3.4, §12.1).
+    const judged = disjunction.arms.filter(({ value }) => !(isClaim(value) && givesItselfAgain(value)));
+    for (const arm of judged) {
+      const read = evaluator.errors.taken(() => unansweredIn(arm.value, path, span));
       said.set(arm, read.said);
-      if (read.value) {
-        lacking.set(index, read.value);
+      unanswered.set(arm, read.value);
+    }
+    const beyond = lackingBeyondShared(judged.map((arm) => unanswered.get(arm)!));
+    const kept = judged.filter((arm, judgedIndex) => {
+      const index = disjunction.arms.indexOf(arm);
+      const lacks = beyond[judgedIndex];
+      if (lacks) {
+        lacking.set(index, lacks);
         return false;
       }
       // At a run, an arm a formula it holds makes ⊥ drops, and what that formula said goes with it (SPEC §3.4, §10.4).
@@ -537,7 +546,7 @@ export function settleUndecidedDisjunctions(
         failing.set(index, { code: run.said[0]?.code ?? "conflict", at: pathWithin(path, run.value.path) });
         return false;
       }
-      said.set(arm, [...read.said, ...run.said]);
+      said.set(arm, [...said.get(arm)!, ...run.said]);
       return true;
     });
     // What an arm holds is said where it is read: of the arms kept, the default that decides them (SPEC §3.4).
@@ -553,9 +562,9 @@ export function settleUndecidedDisjunctions(
         ? kept[0]!.value
         : undecidedAmong(disjunction, kept, path, span);
     }
-    if (kept.length === disjunction.arms.length) return disjunction;
+    if (kept.length === disjunction.arms.length) return leftLacking(disjunction, unanswered.get(kept[0]!)!);
     if (!kept.length) return noArmAnswers(disjunction, lacking, path, span, failing);
-    return keepArms(disjunction, kept);
+    return leftLacking(keepArms(disjunction, kept), unanswered.get(kept[0]!)!);
   };
   /** Whether `arms` leave a claim more than one value and no default. */
   const leftOpen = (arms: readonly Arm[]): boolean =>
@@ -597,6 +606,15 @@ export function settleUndecidedDisjunctions(
 /** `at`, a field's path, from `path`, which holds it: none where it is elsewhere. */
 function pathWithin(path: Path, at: Path | undefined): Path {
   return at && path.every((key, index) => at[index] === key) ? at.slice(path.length) : [];
+}
+
+/** Each choice whose arms, settled, all leave a field unanswered. */
+const LACKING = new WeakSet<Value>();
+
+/** `settled`, marked where its arms leave `unanswered` fields, which each of them leaves. */
+function leftLacking(settled: Value, unanswered: readonly Path[]): Value {
+  if (settled.kind === "disjunction" && unanswered.length) LACKING.add(settled);
+  return settled;
 }
 
 function keepArms(disjunction: ValueOf<"disjunction">, kept: readonly Arm[]): Value {
@@ -716,11 +734,18 @@ function reportDemands(root: Value, start: Reached, budget: Budget, say: SayDema
       missingIn.set(value, reportMissing(value, { path, span, missingAbove, edited }, say));
       if (value.kind === "struct") reportUnmetRequirements(value, path, span, say);
     },
-    children: (holder, { path, span, missingAbove }, reach) => {
+    children: (holder, at, reach) => {
+      const { path, span, missingAbove } = at;
       if (holder.kind === "list") {
         for (const [index, item] of holder.items.entries()) {
           reach(item, () => ({ path: pathTo(path, index), span, missingAbove }));
         }
+        return;
+      }
+      // A choice whose arms all lack a field is judged as the arm its default decides (SPEC §3.4, §4.3).
+      if (holder.kind === "disjunction") {
+        const [decides, ...more] = defaultsOf(holder);
+        if (LACKING.has(holder) && decides && !more.length) reach(decides.value, () => at);
         return;
       }
       if (!isKeyed(holder) || isShape(holder)) return;
