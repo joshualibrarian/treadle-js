@@ -545,8 +545,12 @@ export class Taken {
       const level = onPath.get(disjunction)!;
       const judged: { index: number; arm: Arm; held: Value; given: boolean; lacks: Path[] }[] = [];
       let givesData = false;
+      let lacksNothing = false;
       for (const [index, arm] of disjunction.arms.entries()) {
-        if (!givesContainer(arm.value)) continue;
+        if (!givesContainer(arm.value)) {
+          lacksNothing = true;
+          continue;
+        }
         const outer = outermost;
         outermost = Number.POSITIVE_INFINITY;
         const held = take(arm.value, path, undefined);
@@ -558,8 +562,8 @@ export class Taken {
         if (!given) givesData ||= givesSome(held);
         judged.push({ index, arm, held, given, lacks: given ? [] : lackingIn(held) });
       }
-      // An arm that leaves only what every arm leaves unanswered takes as one that answers does (SPEC §3.4).
-      const beyond = lackingBeyondShared(judged.map(({ lacks }) => lacks));
+      // An arm that leaves only what every arm leaves unanswered takes as one that answers does; one that gives no container leaves nothing (SPEC §3.4).
+      const beyond = lackingBeyondShared([...judged.map(({ lacks }) => lacks), ...(lacksNothing ? [[]] : [])]);
       const lacking = new Map<number, Path>();
       const taking = judged.filter(({ index, given, lacks }, judgedIndex) => {
         const lacksBeyond = beyond[judgedIndex];

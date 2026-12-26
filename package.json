@@ -1,7 +1,7 @@
 {
   "name": "treadle-js",
   "private": true,
-  "version": "0.13.0",
+  "version": "0.13.1",
   "description": "The JavaScript and TypeScript implementation of treadle, a data format like JSON, in which any value can also compute, constrain, or refer to another.",
   "keywords": [
     "treadle",
