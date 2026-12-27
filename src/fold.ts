@@ -1354,8 +1354,12 @@ export class Fold {
       const contribution = of && { literal: literalWithin(of.literal, key), entry: of.entry };
       for (const { field } of named.get(term) ?? []) {
         if (term.written || ownText?.(field)) {
-          for (const operand of field.chain)
-            operands.push(spliced(operand, field, term.value, container, { beneath, contribution }));
+          for (const operand of field.chain) {
+            // What the term's own literal writes keeps the entry it is written in (SPEC §2.2, §9).
+            const entry = term.written ? operand.contribution?.entry : undefined;
+            const within = contribution && entry ? { ...contribution, entry } : contribution;
+            operands.push(spliced(operand, field, term.value, container, { beneath, contribution: within }));
+          }
           continue;
         }
         operands.push({
