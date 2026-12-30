@@ -2091,6 +2091,7 @@ class Reading implements ChainReading {
   /** What a term the chain has not reached gives, read apart: the chain says what it says only once it reaches it. */
   private apart?: Map<number, Value>;
   private ownText?: (field: Binding) => boolean;
+  private entries?: ChainEntries;
 
   constructor(
     private readonly evaluator: Evaluator,
@@ -2116,11 +2117,12 @@ class Reading implements ChainReading {
   options(left: ChainSide, right: ChainSide, claimsAt?: readonly Span[]): LoadMeetOptions {
     const { evaluator, terms, where } = this;
     this.ownText ??= writtenIn(terms.flatMap((term) => (term.kind === "written" ? [term.expr] : [])));
+    this.entries ??= new ChainEntries(terms);
     return {
       path: where,
       orders: (path) => this.orders(path),
       ownText: this.ownText,
-      laterEntry: laterEntry(terms, left, right),
+      laterEntry: laterEntry(terms, this.entries, left, right),
       later: { span: evaluator.placed(this.hull(right.from, right.to)) },
       earlier: evaluator.placed(this.hull(left.from, left.to)),
       claimSpans: claimsAt,
@@ -2165,8 +2167,8 @@ class Reading implements ChainReading {
 }
 
 /** What `=` at the later side's entry would make of the earlier: an edit where separate entries write them as literals; none where the chain is handed an `=` entry (SPEC §9). */
-function laterEntry(terms: readonly Term[], left: ChainSide, right: ChainSide): LaterEntry {
-  if (separate(terms, left, right)) return "separate";
+function laterEntry(terms: readonly Term[], entries: ChainEntries, left: ChainSide, right: ChainSide): LaterEntry {
+  if (entries.separate(left, right)) return "separate";
   const handsEdit = terms
     .slice(right.from, right.to + 1)
     .some(
@@ -2179,20 +2181,61 @@ function laterEntry(terms: readonly Term[], left: ChainSide, right: ChainSide): 
   return handsEdit ? "handed-edit" : "none";
 }
 
-/** Whether two sides are separate entries where different entries of different literals write them, as literals: an edit of the later would replace the earlier (SPEC §2.2, §9). */
-function separate(terms: readonly Term[], left: ChainSide, right: ChainSide): boolean {
-  const entriesOf = (side: ChainSide): Set<WrittenOperand | undefined> =>
-    new Set(terms.slice(side.from, side.to + 1).map((term) => (isLiteralTerm(term) ? term.entry : undefined)));
-  const [earlier, later] = [entriesOf(left), entriesOf(right)];
-  if ([...earlier, ...later].includes(undefined)) return false;
-  return ![...later].some((entry) => [...earlier].some((other) => other === entry || siblings(other!, entry!)));
+/** A chain's literal terms by the entry that writes each and by the literal of its name, in order: what tells two sides apart, counted (SPEC §2.2, §9). */
+class ChainEntries {
+  /** How many terms before each index are no literal an entry writes. */
+  private readonly unwrittenBefore: number[] = [0];
+  private readonly byEntry = new Map<WrittenOperand, number[]>();
+  private readonly byLiteral = new Map<object, { all: number[]; byEntry: Map<object, number[]> }>();
+
+  constructor(private readonly terms: readonly Term[]) {
+    terms.forEach((term, i) => {
+      const written = isLiteralTerm(term);
+      this.unwrittenBefore.push(this.unwrittenBefore[i]! + (written ? 0 : 1));
+      if (!written) return;
+      getOrCreate(this.byEntry, term.entry, () => []).push(i);
+      const { contribution } = term.entry;
+      if (!contribution) return;
+      const literal = getOrCreate(this.byLiteral, contribution.literal, () => ({ all: [], byEntry: new Map() }));
+      literal.all.push(i);
+      getOrCreate(literal.byEntry, contribution.entry, () => []).push(i);
+    });
+  }
+
+  /** Whether two sides are separate entries where different entries of different literals write them, as literals: an edit of the later would replace the earlier (SPEC §2.2, §9). */
+  separate(left: ChainSide, right: ChainSide): boolean {
+    if (this.unwritten(left) || this.unwritten(right)) return false;
+    const [each, among] = left.to - left.from <= right.to - right.from ? [left, right] : [right, left];
+    for (let i = each.from; i <= each.to; i++) {
+      const { entry } = this.terms[i] as WrittenTerm & { entry: WrittenOperand };
+      if (countIn(this.byEntry.get(entry)!, among)) return false;
+      // Different entries of one name in one literal replace nothing of each other.
+      const { contribution } = entry;
+      if (!contribution) continue;
+      const literal = this.byLiteral.get(contribution.literal)!;
+      if (countIn(literal.all, among) > countIn(literal.byEntry.get(contribution.entry)!, among)) return false;
+    }
+    return true;
+  }
+
+  private unwritten({ from, to }: ChainSide): boolean {
+    return this.unwrittenBefore[to + 1]! > this.unwrittenBefore[from]!;
+  }
 }
 
-/** Whether two operands are written by different entries of one name in one literal, which replace nothing of each other (SPEC §2.2, §9). */
-const siblings = (one: Operand, other: Operand): boolean =>
-  one.contribution !== undefined &&
-  one.contribution.literal === other.contribution?.literal &&
-  one.contribution.entry !== other.contribution.entry;
+/** How many of these ascending indices a side spans. */
+const countIn = (indices: readonly number[], { from, to }: ChainSide): number =>
+  atOrAfter(indices, to + 1) - atOrAfter(indices, from);
+
+function atOrAfter(indices: readonly number[], index: number): number {
+  let [low, high] = [0, indices.length];
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (indices[middle]! < index) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
 
 /** Whether a term is a literal one of a field's entries writes: what an edit of that entry would replace (SPEC §9). */
 const isLiteralTerm = (term: Term): term is WrittenTerm & { entry: WrittenOperand } =>

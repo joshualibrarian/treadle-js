@@ -3,7 +3,7 @@ import { awaiting } from "./awaiting.ts";
 import { getOrCreate } from "./collections.ts";
 import type { ContractCheck } from "./declarations.ts";
 import type { Applying, Evaluator } from "./evaluator.ts";
-import { type ExportOptions, exportNumber, exportSize, toHost } from "./export.ts";
+import { type ExportOptions, exportNumber, exportSize, toArgument } from "./export.ts";
 import { type Binding, type Path, pathOf } from "./fields.ts";
 import { hostValue } from "./import.ts";
 import { numberValueOf, rationalValue } from "./numbers.ts";
@@ -71,7 +71,7 @@ function dataId(data: unknown, ids: DataIds, worked: Map<object, number>): numbe
 const passing = (..._: unknown[]): void => {};
 
 /** Whether `arg` crosses to a host as data once the run answers what it waits for (SPEC §10.3, §10.4). */
-const crossesAtRun = (arg: Value): boolean => toHost(arg, { formula: () => true }) !== undefined;
+const crossesAtRun = (arg: Value): boolean => toArgument(arg, { formula: () => true }) !== undefined;
 
 /** A host's functions, called with data, and answering once for each set of arguments (SPEC §10.2, §12.1). */
 export class HostFunctions {
@@ -94,18 +94,14 @@ export class HostFunctions {
     const path = fn.answersTo?.path ?? [];
     const crossings: Crossing[] = [];
     for (const arg of args) {
+      // A shape cannot know the data its claims give the call, so the host is not asked (SPEC §10.2).
+      if (this.leftOpen(arg, at)) return awaiting(...args.map((given, index) => [at.written[index], given] as const));
       const crossing = this.crossingOf(arg);
       if (!crossing) return BOTTOM;
       if (crossing.waits && at.call) {
         return this.refusedArgument(args, path, at) ?? evaluator.formulas.of(at.call.expr, at.call.scope);
       }
-      if (crossing.data === undefined) {
-        // A shape cannot know the data its claims give the call, so the host is not asked (SPEC §10.2).
-        if (isInsideShape(at.call?.scope) && awaitsAnswer(arg)) {
-          return awaiting(...args.map((given, index) => [at.written[index], given] as const));
-        }
-        return this.notData(arg, path, at);
-      }
+      if (crossing.data === undefined) return this.notData(arg, path, at);
       crossings.push(crossing);
     }
     const constant = evaluator.loadMemory.constantAnswers.get(fn.host);
@@ -129,11 +125,17 @@ export class HostFunctions {
   refusedArgument(args: readonly Value[], path: Path, at: Applying): Value | undefined {
     for (const arg of args) {
       this.evaluator.thunks.forceWhole(arg);
-      // A shape cannot know the data its claims give the call (SPEC §10.2).
-      if (crossesAtRun(arg) || (isInsideShape(at.call?.scope) && awaitsAnswer(arg))) continue;
+      if (this.leftOpen(arg, at) || crossesAtRun(arg)) continue;
       return this.notData(arg, path, at);
     }
     return undefined;
+  }
+
+  /** Whether `arg`, read in a shape, awaits what its claims give: a constraint the shape leaves open, or a container it writes that does not answer (SPEC §4.3, §10.2). */
+  private leftOpen(arg: Value, at: Applying): boolean {
+    if (!isInsideShape(at.call?.scope)) return false;
+    this.evaluator.thunks.forceWhole(arg);
+    return awaitsAnswer(arg);
   }
 
   private notData(arg: Value, path: Path, at: Applying): Value {
@@ -164,16 +166,17 @@ export class HostFunctions {
           waits = true;
           return undefined;
         }
-        return toHost(valueAtRun(formula), asData);
+        return toArgument(valueAtRun(formula), asData);
       },
     };
-    const asKey: ExportOptions = { ...ANSWER_KEY, formula: (f) => toHost(valueAtRun(f), asKey) };
-    const data = toHost(arg, asData);
+    const asKey: ExportOptions = { ...ANSWER_KEY, formula: (f) => toArgument(valueAtRun(f), asKey) };
+    const data = toArgument(arg, asData);
     const idsIn = new Map<DataIds, number>();
-    const idIn = (ids: DataIds): number => getOrCreate(idsIn, ids, () => dataId(toHost(arg, asKey), ids, new Map()));
+    const idIn = (ids: DataIds): number =>
+      getOrCreate(idsIn, ids, () => dataId(toArgument(arg, asKey), ids, new Map()));
     const crossing: Crossing = { data, waits, idIn };
     if (waits) return crossing;
-    if (!evaluator.budget.spendExport(exportSize(arg))) return undefined;
+    if (!evaluator.budget.spendExport(exportSize(arg, { argument: true }))) return undefined;
     this.crossings.set(arg, crossing);
     return crossing;
   }

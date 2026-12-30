@@ -39,9 +39,14 @@ export function toHost(value: Value | undefined, options: ExportOptions = {}): u
   return exported(value, new Exporter(building(options)));
 }
 
+/** A value as a host's function takes it: as a claim reads what its shape fixes, which crosses as the claim's own (SPEC §10.2, §12.1). */
+export function toArgument(value: Value | undefined, options: ExportOptions = {}): unknown {
+  return exported(value, new Exporter(building(options)), FIXED);
+}
+
 /** How many values exporting `root` writes, a value once for each path that reaches it, its containers' own annotations among them, as export judges it: nothing for what it leaves out (SPEC §11). */
-export function exportSize(root: Value): number {
-  return exported(root, new Exporter(COUNTING)) ?? 0;
+export function exportSize(root: Value, { argument = false }: { argument?: boolean } = {}): number {
+  return exported(root, new Exporter(COUNTING), argument ? FIXED : OUTERMOST) ?? 0;
 }
 
 /** What a value exports to, how many values that writes, each once for every path that reaches it, and whether the walk met a ⊥ in it. */
@@ -91,10 +96,10 @@ const measuredOf = (data: unknown, parts: readonly Measured[]): Measured => ({
   holdsBottom: parts.some((part) => part.holdsBottom),
 });
 
-function exported<T>(value: Value | undefined, exporter: Exporter<T>): T | undefined {
+function exported<T>(value: Value | undefined, exporter: Exporter<T>, at = OUTERMOST): T | undefined {
   if (value === undefined) return undefined;
   return withinHostStack(
-    () => exporter.export(value, OUTERMOST),
+    () => exporter.export(value, at),
     () => undefined,
   );
 }
@@ -207,6 +212,7 @@ interface Position {
 }
 
 const OUTERMOST: Position = { isField: false, insideAnsweredSlot: false };
+const FIXED: Position = { isField: false, insideAnsweredSlot: true };
 
 const positionKey = ({ isField, insideAnsweredSlot }: Position): string => `${isField}:${insideAnsweredSlot}`;
 
