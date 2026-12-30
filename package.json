@@ -1,7 +1,7 @@
 {
   "name": "treadle-js",
   "private": true,
-  "version": "0.13.5",
+  "version": "0.13.6",
   "description": "The JavaScript and TypeScript implementation of treadle, a data format like JSON, in which any value can also compute, constrain, or refer to another.",
   "keywords": [
     "treadle",
@@ -27,12 +27,12 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "generate": "node scripts/generate-standard-library.mjs",
+    "generate": "node --import tsx scripts/generate-standard-library.ts",
     "build": "node scripts/build-package.mjs",
     "playground": "node --import tsx scripts/playground.ts serve",
     "build:playground": "node --import tsx scripts/playground.ts build",
     "conformance": "node --import tsx scripts/conformance.ts",
-    "test": "node scripts/generate-standard-library.mjs --check && node --import tsx --test \"test/*.test.ts\"",
+    "test": "node --import tsx scripts/generate-standard-library.ts --check && node --import tsx --test \"test/*.test.ts\"",
     "test:watch": "node --import tsx --test --watch \"test/*.test.ts\"",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.esnext.json && tsc --noEmit -p playground",
     "lint": "biome check",

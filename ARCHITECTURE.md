@@ -24,7 +24,7 @@ Both implementations of treadle, treadle-js and [treadle-jvm](https://github.com
 And treadle-js's own:
 
 15. **A walk whose length a document controls is a worklist, and past the host's stack is `budget-depth`.** Host data read in, export, the call graph's cycles, the paths that declare functions, the chain of definitions an annotation's declaration is inherited through and a pattern's split chains are walked on a stack of their own; where the host's stack runs out within a raised `depth` anyway, a load, a run, a parse, a pattern, a host's `meet` and `unansweredDemands` say `budget-depth`, and each other public function that walks a value — `describeDefinitions`, `describeType`, `describeContracts`, `annotationsOf`, `takeDefaults`, `isAnswer`, `inspect` — answers as for nothing it could read (`withinHostStack` in `host-stack.ts`, SPEC §11).
-16. **A measure is sized once.** A measure's units are sized when first needed; measures declared alike in an earlier load are taken from a cache of the last few, which charges the steps sizing them took, so a load spends the same whatever loaded before it.
+16. **A measure is sized once.** A measure's units are sized when first needed; measures declared alike are taken from a cache, the standard library's generated with it and the last few, which charges the steps sizing them took, so a load spends the same whatever loaded before it.
 17. **A parse tree is read, never written.** Loading reads each parse tree as given, so a host may load one parse many times: what a tree does not say — the fragment it was read as, the shape an expression is written in — the evaluator carries as it reads, and a span is placed in its fragment when a binding or an error keeps it. What a load learns of a tree, such as the name a computed key reads to, is that load's own.
 18. **The functions the language fixes to fdlibm are a port of fdlibm** (`fdlibm.ts`), line for line from fdlibm 5.3: `math.ln`, `math.log10`, `math.exp` and a power that is not exact return the same double as treadle-jvm's `StrictMath` (SPEC §5.3, §5.4).
 19. **A load may be built over a base, a load made before** (`load(fragments, { base })`). It reads, binds and judges only its own fragments, and holds the base's root bindings as they are, read whole already. What a load keeps is its own, so what a pattern answered is kept with the load and its runs (`LoadMemory`), never with a base's pattern, and a load spends the same whatever was loaded over its base before it. Nothing a base's values keep reads in the base's evaluator after it: a field's reader in a container and a requirement are read by the evaluator reading them, and the shapes a base's literals hold are read whole before any load over it, as reflection reads them. Where its fragments write what the base writes, it is the load of both.
@@ -109,7 +109,7 @@ fold.ts           the one fold over a field's chain of operands, at every depth,
                   claim; and what each operand says of the field (SPEC §2.7, §3.2, §3.3, §3.4, §4.2, §9, §12.2)
 axes.ts           the `~` declarations: a facet's keys, a measure's units
 unit-table.ts     what each unit name means: a measure's units, each sized on first need, and measures declared
-                  alike in an earlier load taken from a cache of the last few
+                  alike taken from a cache: the standard library's, as generated with it, and the last few
 facets.ts         the keys each fragment selects, each facet's pattern compiled once, and the wrap that files its
                   claims, and the annotations of its definitions at any depth, under them
 arithmetic.ts     the operators, on numbers, instants and strings, and on quantities through quantities.ts
@@ -205,8 +205,8 @@ emit.ts           TypeScript declarations for a schema — a thin pass over that
 drift.ts          a host's hand-written shape checked against the schema, so the two cannot drift;
                   treadle-js's alone
 standard-library.ts
-                  the standard library's fragments (standard-library.generated.ts), each parsed when first
-                  read, with `math`'s built-ins in place, ready for a host to load, and the text they write,
+                  the standard library's fragments (standard-library.generated.ts), each read from the tree
+                  generated with it when first read, with `math`'s built-ins in place, ready for a host to load, and the text they write,
                   which the load reads for its own sake under the default budgets
 version.ts        VERSION; LANGUAGE_VERSION; PARSE_TREE_FORMAT, which a parse tree is stamped with;
                   ParseTreeFormatError

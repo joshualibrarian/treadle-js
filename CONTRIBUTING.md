@@ -28,8 +28,9 @@ TREADLE_SPEC=<checkout> npm test   # the tests against a working tree of the lan
 
 ```
 spec/        the treadle language repository, a git submodule pinned to a tag
-src/         the implementation; standard-library.generated.ts is spec/core/*.treadle, inlined
-scripts/     generate-standard-library.mjs, generate-display-width.mjs, build-package.mjs, conformance.ts, playground.ts,
+src/         the implementation; standard-library.generated.ts is spec/core/*.treadle, inlined with its trees and
+             the measures its load sizes
+scripts/     generate-standard-library.ts, generate-display-width.mjs, build-package.mjs, conformance.ts, playground.ts,
              fdlibm-fixture.java (the results test/fdlibm.fixture.json holds, from the JDK's StrictMath)
 playground/  the playground's page, its script and its examples
 test/        the tests, by subject: support.ts the helpers they share, corpus.ts the conformance suite's runner

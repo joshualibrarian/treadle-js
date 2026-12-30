@@ -1,5 +1,5 @@
 /** This implementation's version. */
-export const VERSION = "0.13.5";
+export const VERSION = "0.13.6";
 
 /** The version of the treadle language this implements, as SPEC.md names it. */
 export const LANGUAGE_VERSION = "0.13";

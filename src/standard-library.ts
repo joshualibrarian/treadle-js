@@ -2,9 +2,8 @@ import type { Document, Entry, Expr, ExprOf } from "./ast.ts";
 import { once, pushAll } from "./collections.ts";
 import { bindNatives } from "./library-natives.ts";
 import { withMathBuiltIns } from "./math-built-in.ts";
-import { parse } from "./parser.ts";
 import type { Fragment } from "./source.ts";
-import { LIBRARY_SOURCES } from "./standard-library.generated.ts";
+import { LIBRARY_FRAGMENTS } from "./standard-library.generated.ts";
 import { children, expressionsOf } from "./syntax.ts";
 
 /** The standard library's own trees, every node of them: what a load reads of them is the library's (SPEC §11). */
@@ -23,15 +22,16 @@ function readAsLibrary(document: Document, source: string): void {
   bindNatives(functions, source);
 }
 
-/** The standard library's fragments, in load order, each with its source and its document, `math`'s built-ins in place, parsed when first read: what a host loads ahead of a bundle itself, with `standardLibrary: false` (SPEC §12.5). */
+/** The standard library's fragments, in load order, each with its source and its document, `math`'s built-ins in place, read when first read: what a host loads ahead of a bundle itself, with `standardLibrary: false` (SPEC §12.5). */
 export const STANDARD_LIBRARY: readonly {
   readonly name: string;
   readonly source: string;
   readonly document: Document;
 }[] = Object.freeze(
-  LIBRARY_SOURCES.map(({ name, source }) => {
+  LIBRARY_FRAGMENTS.map(({ name, source, tree }) => {
     const parsed = once(() => {
-      const document = frozenWhole(name === "math" ? withMathBuiltIns(parse(source)) : parse(source));
+      const written: Document = JSON.parse(tree);
+      const document = frozenWhole(name === "math" ? withMathBuiltIns(written) : written);
       readAsLibrary(document, source);
       return document;
     });

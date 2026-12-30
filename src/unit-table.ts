@@ -8,6 +8,7 @@ import { quoted, stringText, writtenText } from "./message-text.ts";
 import { isPositive, numberValueOf } from "./numbers.ts";
 import { parseUnit } from "./parser.ts";
 import { noPlace, type Span } from "./source.ts";
+import { LIBRARY_SIZED_MEASURES } from "./standard-library.generated.ts";
 import { writtenInLibrary } from "./standard-library.ts";
 import { unitTerms } from "./unit-text.ts";
 import {
@@ -28,9 +29,15 @@ import { keysText, valueText } from "./value-text.ts";
 
 type SizedBy = "number" | "quantity" | "offset" | "logarithmic";
 
-interface SizedUnit {
+export interface SizedUnit {
   declaration: UnitDeclaration;
   sizedBy: SizedBy;
+}
+
+/** A load's measures, each unit sized, with the steps sizing them took. */
+export interface SizedMeasures {
+  units: ReadonlyMap<string, SizedUnit>;
+  steps: number;
 }
 
 interface MeasureDraft {
@@ -40,8 +47,8 @@ interface MeasureDraft {
   sizedBy: Map<string, SizedBy>;
 }
 
-/** Measures earlier loads declared alike, by their source, with the steps sizing them took: the latest few. */
-const SIZED_MEASURES = new Map<string, { units: ReadonlyMap<string, SizedUnit>; steps: number }>();
+/** Measures loads declared alike, by their source: the standard library's, as its load sizes them, then the latest few. */
+export const SIZED_MEASURES = new Map<string, SizedMeasures>([[LIBRARY_SIZED_MEASURES.key, LIBRARY_SIZED_MEASURES]]);
 const SIZED_MEASURES_KEPT = 16;
 
 /** A number's or a quantity's magnitude as a key: its value, and its integer's text where it is one. */

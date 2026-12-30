@@ -31,6 +31,12 @@ test("the standard library loads clean, its facets in nesting order", () => {
   ]);
 });
 
+test("the library's measures are kept sized as a load sizes the same text afresh", () => {
+  const measures = STANDARD_LIBRARY.find((fragment) => fragment.name === "measures")!.source;
+  const afresh = assertClean(load([{ name: "main", source: measures }], { standardLibrary: false }));
+  assert.deepStrictEqual(load([]).declarations.units, afresh.declarations.units);
+});
+
 test("a host reads a locale tag by the library's own #localeTag", () => {
   for (const tag of ["en", "zh-Hant", "es-419", "de-DE-1996", "sl-rozaj", "EN", "e", "en_US", "x-pirate", "en-"]) {
     const accepted = verify(load([{ name: "main", source: `t: #localeTag & ${JSON.stringify(tag)}` }])).length === 0;
