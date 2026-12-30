@@ -1,8 +1,8 @@
 /**
  * A LOAD AND ITS VERIFICATION (SPEC §12.2): a load reads the bundle whole and settles it, and says what that reading met;
  * verification reads what only reports, says every error the load finds, and changes no value. Over every document of
- * the conformance suite: what the load found is among what verification says, verification is said once, and the value a
- * host reads is the same before and after it, but where a budget stopped it (SPEC §11).
+ * the conformance suite: what the load found is among what verification says, verification is said once, the load spends
+ * what it spent, and the value a host reads is the same before and after it, but where a budget stopped it (SPEC §11).
  */
 
 import assert from "node:assert/strict";
@@ -33,7 +33,9 @@ for (const testCase of cases(DOCUMENTS_DIR)) {
     const exported = (): string => orderedJSONText(toHost(evaluation.root, IN_ORDER) ?? null) ?? "";
     const before = exported();
     const found = evaluation.found.map(formatError);
+    const steps = evaluation.budget.stepsTaken;
     const said = verify(evaluation);
+    assert.equal(evaluation.budget.stepsTaken, steps, "verification spent the load's steps");
     const stopped = said.some((error) => error.code.startsWith("budget-")) && evaluation.root.kind === "bottom";
     if (!stopped) assert.equal(exported(), before, "verification changed a value");
     const verified = new Set(said.map(formatError));
@@ -54,6 +56,18 @@ test("a demand nothing answers is said by verification, not by the reading that 
     verify(evaluation).map(({ code, path }) => [code, path]),
     [["missing-required", "x.a"]],
   );
+});
+
+test("a load that took its whole budget verifies on budgets of its own, and spends what it spent", () => {
+  const source = "#s: { a: #int, b: *2 | #int, c?: [...#s] }\nx: #s & { a: 1, c: [{ a: 2 }] }\ny: #s";
+  const taken = loadOne(source).budget.stepsTaken;
+  const evaluation = load([{ source }], { standardLibrary: false, budgets: { steps: taken } });
+  assert.deepEqual(
+    verify(evaluation).map(({ code, path }) => [code, path]),
+    [["missing-required", "y.a"]],
+  );
+  assert.equal(evaluation.budget.stepsTaken, taken);
+  assert.deepEqual(toHost(evaluation.root), { x: { a: 1, b: 2, c: [{ a: 2, b: 2 }] }, y: { b: 2 } });
 });
 
 test("a conflict is met by the reading itself, before any verification", () => {

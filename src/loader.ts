@@ -175,12 +175,16 @@ export function evaluateFragments(
       verified = true;
       if (root && parts && !budget.exhausted) {
         const read = parts;
-        evaluator.saying(registry, () =>
-          withinHostStack(
-            () => verifyParts(evaluator, read),
-            () => budget.exhaust("budget-depth", nestedTooDeep("the verification")),
+        // Verifying counts what it spends afresh, so a load spends the same verified or not (SPEC §11, §12.2).
+        const { exhaustion } = budget.afresh(() =>
+          evaluator.saying(registry, () =>
+            withinHostStack(
+              () => verifyParts(evaluator, read),
+              () => budget.exhaust("budget-depth", nestedTooDeep("the verification")),
+            ),
           ),
         );
+        if (exhaustion) budget.exhaust(exhaustion.code, exhaustion.message);
       }
       stopped();
     },

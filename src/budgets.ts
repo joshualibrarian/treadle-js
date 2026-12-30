@@ -116,7 +116,7 @@ export class Budget implements BudgetSpent, NumberBudget {
     }
   }
 
-  /** `read` on fresh counters of these budgets, which ran out for it alone: a host's meet in a load's context, which leaves the load's spending as it was (SPEC §11, §12.6). */
+  /** `read` on fresh counters of these budgets, which ran out for it alone: a load's verification, or a host's meet in a load's context, which leaves the load's spending as it was (SPEC §11, §12.2, §12.6). */
   afresh<T>(read: () => T): { value: T; exhaustion: TreadleError | undefined } {
     const { tally, library, reason } = this;
     this.tally = tallyOf(tally.budgets);

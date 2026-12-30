@@ -106,19 +106,24 @@ test("an arm whose meet exhausts a budget refutes nothing, so the exhaustion is 
   assert.deepEqual(codes(evaluation), ["budget-pattern-steps"]);
 });
 
-test("the axes, the contracts and the schema check are asked of the load verified", () => {
+test("the axes, the contracts and the schema check are asked of the load verified, which spends what it spent", () => {
   const source =
-    '@schema: { id: "k", version: 1 }\n~tone: ["casual", "formal"]\n$site: { n: #int }\n#squares: [each n in 1..2000: { n: n * n }]';
+    '@schema: { id: "k", version: 1 }\n~tone: ["casual", "formal"]\n$site: { n: #int }\n#squares: [each n in 1..2000: { square: n * n }]\n#s: { a: #int }\nx: #s & {}';
   const loaded = (budgets = {}) => load([{ source }], { standardLibrary: false, budgets });
-  const tight = { steps: loaded().budget.stepsTaken + 5 };
+  const taken = loaded().budget.stepsTaken;
+  const tight = { steps: taken };
   const expected = { id: "k", version: 1 };
   const asked = loaded(tight);
   const axes = describeAxes(asked);
   const contracts = describeContracts(asked);
   const check = checkSchema(asked, expected);
   const verified = loaded(tight);
-  verify(verified);
-  assert.equal(verified.root.kind, "bottom", "verification runs out where the load does not");
+  assert.deepEqual(
+    verify(verified).map(({ code }) => code),
+    ["missing-required"],
+  );
+  assert.equal(verified.budget.stepsTaken, taken, "verification spends budgets of its own");
+  assert.notEqual(verified.root.kind, "bottom");
   assert.deepEqual(describeAxes(verified), axes);
   assert.deepEqual(describeContracts(verified), contracts);
   assert.deepEqual(
